@@ -7,12 +7,12 @@ An R script that turns a **Diat.barcode** Excel release into reference FASTA
 files for **DADA2**, for the rbcL 263 bp metabarcoding fragment
 (primers Diat_rbcL_708F / R3, Vasselon et al. 2017).
 
-This script was developed while waiting for v16.3 fasta (latest fasta was 15.2). 
+This script was developed while waiting for v16.3 fasta (latest fasta was v15.2). 
 It also writes reports that show which records need curation.
 
 - Diat.barcode database xlsx releases: <https://doi.org/10.15454/TOMBYZ>
 - Diat.barcode 263-bp rbcL fasta files: <https://doi.org/10.57745/SE6GJH>
-- Another [INRAE page with info relevant here](https://carrtel-collection.hub.inrae.fr/barcoding-databases/diat.barcode/pipelines-for-metabarcoding), e.g. see its bottom for v9 files describing the procedure
+- Another [INRAE page with info relevant here](https://carrtel-collection.hub.inrae.fr/barcoding-databases/diat.barcode/pipelines-for-metabarcoding), e.g. see its bottom for files describing the procedure in v9.
 - Background discussion: [fkeck/diatbarcode#7](https://github.com/fkeck/diatbarcode/issues/7)
 
 ## Requirements
