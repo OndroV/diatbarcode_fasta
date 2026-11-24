@@ -1,17 +1,18 @@
-# diatbarcode_fasta
+# make diatbarcode fasta
 
-AI was used to create most of the content in this repo. Features identified as useful can be developed further and verified.
+AI was used to create most of the content in this repo. Features identified as useful can be 
+developed further and functionality verified.
 
 An R script that turns a **Diat.barcode** Excel release into reference FASTA
 files for **DADA2**, for the rbcL 263 bp metabarcoding fragment
 (primers Diat_rbcL_708F / R3, Vasselon et al. 2017).
 
-The last ready-to-use DADA2 FASTA from the Diat.barcode team is for v15.2.
-This script was developed to help with v16.3 xlsx release to be turned
-into the same kind of file. It also writes reports that show which records
-need curation.
+This script was developed while waiting for v16.3 fasta (latest fasta was 15.2). 
+It also writes reports that show which records need curation.
 
-- Diat.barcode database (xlsx releases): <https://doi.org/10.15454/TOMBYZ>
+- Diat.barcode database xlsx releases: <https://doi.org/10.15454/TOMBYZ>
+- Diat.barcode 263-bp rbcL fasta files: <https://doi.org/10.57745/SE6GJH>
+- Another [INRAE page with info relevant here](https://carrtel-collection.hub.inrae.fr/barcoding-databases/diat.barcode/pipelines-for-metabarcoding), e.g. see its bottom for v9 files describing the procedure
 - Background discussion: [fkeck/diatbarcode#7](https://github.com/fkeck/diatbarcode/issues/7)
 
 ## Requirements
@@ -52,7 +53,7 @@ They depend on the taxonomic backbone you chose.
 2. Finds the 263 bp fragment in the rbcL alignment column by masking the
    primers in the `Rbcl-263bp` records.
 3. Cuts that window from every aligned rbcL record. It keeps only records that
-   cover the whole fragment with no gaps, no IUPAC codes and no homopolymer
+   cover the whole fragment with no gaps, no wildcard IUPAC codes and no homopolymer
    longer than 8 nt.
 4. Builds each species' lineage from the chosen backbone.
 5. Keeps one copy of each sequence. If several species share a sequence, the
