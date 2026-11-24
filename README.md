@@ -1,11 +1,13 @@
 # diatbarcode_fasta
 
+AI was used to create most of the content in this repo. Features identified as useful can be developed further and verified.
+
 An R script that turns a **Diat.barcode** Excel release into reference FASTA
 files for **DADA2**, for the rbcL 263 bp metabarcoding fragment
 (primers Diat_rbcL_708F / R3, Vasselon et al. 2017).
 
-The last ready-made DADA2 FASTA from the Diat.barcode team is for v15.2.
-With this script, any later xlsx release (tested up to v16.3) can be turned
+The last ready-to-use DADA2 FASTA from the Diat.barcode team is for v15.2.
+This script was developed to help with v16.3 xlsx release to be turned
 into the same kind of file. It also writes reports that show which records
 need curation.
 
@@ -32,7 +34,7 @@ BiocManager::install(c("Biostrings", "dada2"))
    At minimum, set `dbfile` to the path of the xlsx file.
 3. Run it, for example `Rscript make_dada2_fasta_from_xlsx_db.R`. A run takes
    under a minute.
-4. Use the result in DADA2:
+4. The result can be used in DADA2 pipeline, e.g.:
 
 ```r
 taxa <- assignTaxonomy(seqtab, "out/<db>_tax_assign_dada2.fa",
@@ -59,8 +61,8 @@ They depend on the taxonomic backbone you chose.
 6. Writes the FASTA files and the reports.
 
 Fixes for known problems in specific releases (for example the unnamed
-subkingdom in `taxo_Adl` of v15.x, or the new `rbcL` region label in v16.1+)
-are applied only when the problem is present, and each one is logged.
+subkingdom in `taxo_Adl` of v15.x, or the new `rbcL` region label in v16.3)
+are applied only when the problem is present, and each one is logged. For future releases, the script might need adjustments for new problems.
 
 ### Main settings
 
@@ -90,14 +92,14 @@ are applied only when the problem is present, and each one is logged.
 
 The reports use `;` as the separator (`write.csv2`).
 
-## Validation
+## Self-check
 
 On the v15.2 xlsx, with `BACKBONE = "RCM"` and `DROP_IUPAC = FALSE`:
 
 - the script yields **the same 2,426 unique sequences** as the official
   `diat_barcode_v15_2_tax_assign_dada2.fa`;
 - for sequences that belong to a single species, **2,241 of 2,250 lineage
-  headers are identical**. The other 9 differ because names were tidied by
+  headers are identical**. The other 9 differ probably because names were tidied by
   hand in the official file.
 
 On v16.3 (default settings) it yields 2,641 unique sequences. Assigning 300
@@ -105,20 +107,16 @@ reference sequences back with DADA2 1.30 gave the expected genus in 99.3% of
 cases. That only checks that DADA2 reads the files correctly; it is not an
 accuracy estimate.
 
-## Curation
+## Remarks for curation
 
 Most conflicts in the reports come back with every release unless the records
 are corrected in the xlsx itself. Fixing them only in the FASTA means redoing
-the work each time. The reports are meant to be used as follows: run the
+the work each time. AI suggested to use the reports as follows: run the
 script, review the reports, edit `sequences_info` or the taxonomy sheets, then
-run the script again.
+run the script again. Perhaps we will come with a more efficient way.
 
 ## Data and citation
 
 This repository contains no Diat.barcode data. Download the database from its
 official repository, and cite it as its authors ask (see the `citations` sheet
 of the xlsx).
-
-## License
-
-MIT, see [LICENSE](LICENSE).
