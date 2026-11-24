@@ -1,0 +1,13 @@
+# Diat.barcode data and generated files must not be committed
+*.xlsx
+*.xls
+*.fa
+*.fa.gz
+*.fasta
+*.csv
+diatbarcode_dada2_out/
+
+# R
+.Rhistory
+.RData
+.Rproj.user/
