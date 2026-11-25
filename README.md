@@ -57,10 +57,11 @@ They depend on the taxonomic backbone you chose.
    longer than 8 nt.
 4. Builds each species' lineage from the chosen backbone.
 5. Keeps one copy of each sequence. If several species share a sequence, the
-   conflict is resolved by your curation sheet, or else by `CONFLICT_MODE`
-   (see [Shared sequences and curation](#shared-sequences-and-curation)).
+   conflict is resolved by your input, the v9 expert choice, or an automatic
+   rule (see [Shared sequences and curation](#shared-sequences-and-curation)).
    DADA2 reports the ranks below the resolved one as `NA`.
-6. Writes the FASTA file and the reports.
+6. Writes the FASTA file, a correspondence table (every record, its original
+   and assigned name) and the reports.
 
 Fixes for known problems in specific releases (for example the unnamed
 subkingdom in `taxo_Adl` of v15.x, or the new `rbcL` region label in v16.3)
@@ -76,11 +77,10 @@ are applied only when the problem is present, and each one is logged. For future
 | `BOUNDS_OVERRIDE` | `NULL` | Set the fragment's alignment columns by hand, e.g. `c(start = 871, end = 1133)` |
 | `COMPRESS_FASTA` | `FALSE` | Write `.fa.gz` |
 | `RUN_DADA2_CHECK` | `TRUE` | Assign a sample of reference sequences back to check the file |
-| `CONFLICT_MODE` | `"top"` | How shared sequences are resolved when there is no input: `"top"`, `"lca"` or `"consensus"` |
-| `CONSENSUS_MIN` | `0.8` | For `"consensus"`: share of records that must agree on a name |
+| `CONFLICT_MODE` | `"top"` | Automatic rule for shared sequences: `"top"` (most records) or `"lca"` (common rank) |
 | `UNNAMED_YIELD` | `TRUE` | `sp.` / `cf.` / `aff.` records do not block a named species of the same genus |
 | `CURATION_FILE` | `"curation_conflicts.xlsx"` | Your curation sheet; created on the first run. `NULL` = no curation |
-| `EXPERT_FILE` | `"v9_correspondence.csv"` | Expert choices from v9 to start from; `NULL` or a missing file = none |
+| `EXPERT_FILE` | `"v9_correspondence.csv"` | v9 expert choices and v9 species per sequence; `NULL` or a missing file = none |
 
 ## Outputs
 
@@ -88,50 +88,45 @@ are applied only when the problem is present, and each one is logged. For future
 |---|---|
 | `<db>_tax_assign_dada2.fa` | Reference for `assignTaxonomy()` (the only FASTA output) |
 | `README_run_summary.txt` | Counts, `taxLevels`, settings, and every fix or warning from the run |
-| `report_sequence_species_conflicts.xlsx` | Sequences shared by more than one species, with your input, the result, Sequence IDs and full lineages. Doubles as the curation sheet |
+| `report_sequence_species_conflicts.xlsx` | Sequences shared by more than one species: your input, the result and why, comparison with v9, Sequence IDs and lineages. Doubles as the curation sheet |
+| `correspondence_<db>.csv` | One row per record: Sequence ID, reference ID, original name, assigned name and rank, how it was resolved, lineage, sequence (like `v9_correspondence.csv`). Input of `trace_asvs.R` |
 | `report_near_duplicate_species_names.csv` | Names that differ only by case, spaces, `_` or `.` |
 | `report_genus_name_mismatch.csv` | Species whose first word differs from the genus in the backbone |
 | `taxonomic_linking_issues.csv` | Taxa with no parent, or with several parents, in the taxonomy sheets |
 | `report_removed_sequences.csv`, `report_dropped_species.csv`, `report_genus_retention.csv` | Records removed by the sequence filters, and the species and genera lost as a result |
-| `reference_table_unique_sequences.csv` | Everything that went into the FASTA files |
 
 The CSV reports use `;` as the separator (`write.csv2`).
 
 ## Shared sequences and curation
 
 In v16.3, 223 of the 2,641 unique sequences belong to more than one species.
-The script resolves each of them in this order:
+Each of them is resolved by the **first rule that applies**:
 
-1. **Your input**, from the curation sheet (below), if there is any.
-2. **Expert choices from v9** (`EXPERT_FILE`). For v9, the Diat.barcode team
+1. **Your input** in the curation sheet (below).
+2. **The v9 expert choice** (`EXPERT_FILE`). For v9, the Diat.barcode team
    chose by hand one species for each shared sequence (column
    `species_compromise` of `v9_correspondence.csv`, from the
    [INRAE page](https://carrtel-collection.hub.inrae.fr/barcoding-databases/diat.barcode/pipelines-for-metabarcoding)).
-   Where you gave no input, the species they chose for the same 263 bp
-   sequence is marked `keep`. In v16.3 this applies to 172 shared sequences
-   and changes the result of 71. In 20 more, the v9 name matches no current
-   species (mostly renamed taxa, e.g. *Cyclotella meneghiniana* →
-   *Stephanocyclus meneghinianus*); the sheet shows it in `expert_choice` so
-   you can decide. The v9 choices can also be outdated names: e.g. v9 chose
-   *Navicula avium* where v16.3 also has *Haslea avium*.
-3. **Unnamed records yield** (`UNNAMED_YIELD = TRUE`): records whose epithet
-   is `sp.`, `cf.`, `aff.` (or missing) are left out of the conflict when a
-   named species of the same genus shares the sequence. `Navicula sp.` +
-   `Navicula cryptocephala` then gives `Navicula cryptocephala`, not just
-   `Navicula`. The genus is the one in the backbone, so `Pseudostaurosira sp.`
-   counts as a congener of `Staurosira` species.
-4. **`CONFLICT_MODE`** for the species that are left:
-   - `"top"` (default): the species with the most records; a tie falls back
-     to `"lca"`. This is closest to what the official files did.
-   - `"lca"`: the lowest rank all of them agree on. Safer, but many reads
-     stop at genus.
-   - `"consensus"`: rank by rank from the top, a name is kept if at least
-     `CONSENSUS_MIN` of the records agree on it. It sits between the other
-     two, and one stray misidentified record no longer cuts the lineage back
-     to phylum.
+   It is used only if v9 already had that sequence in several species (so
+   the experts really chose) and the chosen name is still one of the
+   species. Where v9 had only one species, its `species_compromise` was not a
+   decision, so it is not used.
+3. **Automatic**: records whose epithet is `sp.`, `cf.`, `aff.` (or missing)
+   yield to a named species of the same genus (`UNNAMED_YIELD`; the genus is
+   the one in the backbone). Then `CONFLICT_MODE` decides among the rest:
+   - `"top"` (default): the species with the most records. A tie gives the
+     lowest rank the tied species share.
+   - `"lca"`: the lowest rank all of them share. Safer, but more reads stop
+     at genus.
 
-With the defaults, 195 of the 223 shared sequences in v16.3 resolve to
-species (165 without the v9 choices, 73 with `"lca"`).
+The sheet says for each group, in one sentence (`why`), which rule decided
+and how.
+
+In v16.3, with the defaults, the v9 choice decides 113 shared sequences and
+the automatic rule 110; 187 of the 223 resolve to species. Compared with v9,
+103 shared sequences have exactly the same species as in v9, 89 changed
+(species added or gone since), and 31 were not in v9. The changed and new
+ones are those the experts have not seen.
 
 The official files were curated by hand. In v9, each of the 120 shared
 sequences was given one of its member species, 84 of them the one with the
@@ -145,42 +140,63 @@ You never edit the Diat.barcode xlsx. Instead:
 
 1. Run the script. If `CURATION_FILE` does not exist yet, it is created from
    `report_sequence_species_conflicts.xlsx`.
-2. Open it. There is one row per species per shared sequence, and rows with
-   the same `group` share a sequence. The worst conflicts (highest rank)
-   come first. Fill in the **yellow columns** only where you disagree with
-   `result`:
-   - `decision`: `keep` (this species is right; other rows of the group
-     without `keep` are ignored) or `drop` (this record is wrong for this
-     sequence). Dropping every row of a group leaves the sequence out.
-   - `group_mode`: `lca`, `top` or `consensus` for this group only.
-   - `comment`: free text.
+2. Open it. Rows with the same `group` share one sequence; the worst
+   conflicts (highest rank) come first. Read `result` and `why`. Where you
+   disagree, write in the **yellow `decision` column**:
+   - `keep`: this species is right. Only the rows marked `keep` are used.
+     One `keep` gives that species; several give the lowest rank they share
+     (e.g. two *Navicula* species give *Navicula*).
+   - `drop`: this record is wrong for this sequence (e.g. misidentified). The
+     other rows are then resolved by the automatic rule; the v9 choice is no
+     longer used for that group. Dropping every row leaves the sequence out
+     of the FASTA.
 
-   Rows pre-filled from the v9 expert choices have `input_from = expert`. To
-   overrule one, change the decisions of that group or set its `group_mode`.
-
-   `used`, `result` and `default_result` show what the script did with each
-   row, and what it would do without your input. The `how_to` sheet in the
-   file explains the same.
+   `comment` is free text. Read-only columns: `role` (what happened to each
+   row), `v9_comparison` (`same species as in v9`, `new since v9: …`,
+   `v9 had only …`, `not in v9`). The `how_to` sheet in the file explains the
+   same.
 3. Run the script again.
 
 Your input is matched by **sequence + species name**, not by row or group
 number, so it carries over to later releases. The report written by each run
-copies your input, marks conflicts that are not in your file yet as `new`,
-and lists input that no longer matches anything in the `unused_input` sheet
-(for example a record corrected in the new release). You can save that
-report as your next `CURATION_FILE`.
+copies your input and lists input that no longer matches anything in the
+`unused_input` sheet (for example a record corrected in the new release).
+Save that report as your next `CURATION_FILE` to also get the conflicts of a
+new release.
+
+## Tracing ASVs back to the original records
+
+`assignTaxonomy()` gives one name per ASV. To see which original records and
+names stand behind it, `trace_asvs.R` finds for **every ASV** the closest
+reference sequence(s) and lists their original species names:
+
+```r
+source("trace_asvs.R")
+tr <- trace_asvs(dada2::getSequences(seqtab.nochim),
+                 "diatbarcode_dada2_out/correspondence_<db>.csv")
+```
+
+Each row gives the number of `mismatches` to the closest reference(s), the
+identity, the reference IDs, the names in the FASTA, and the original names
+with their number of records, e.g.
+`Navicula ramosissima (5), Navicula rhynchocephala var. hankensis (1), Navicula sp. (1)`.
+With 0 mismatches the ASV is identical to the reference. With a few
+mismatches the names are those of its nearest neighbours, which is useful
+context but not an identification. ASVs more than `max_mismatches` (10)
+away get no names. Expect about 30 s per 3,000 ASVs.
 
 ## Self-check
 
-On the v15.2 xlsx, with `BACKBONE = "RCM"`, `DROP_IUPAC = FALSE` and
-`UNNAMED_YIELD = FALSE`, the script yields **the same 2,426 unique sequences**
-as the official `diat_barcode_v15_2_tax_assign_dada2.fa`. For how the headers
-compare, see above.
+On the v15.2 xlsx, with `BACKBONE = "RCM"`, `DROP_IUPAC = FALSE`,
+`CONFLICT_MODE = "lca"`, `UNNAMED_YIELD = FALSE` and no expert file, the
+script yields **the same 2,426 unique sequences** as the official
+`diat_barcode_v15_2_tax_assign_dada2.fa`. For how the headers compare, see
+above.
 
-On v16.3 it yields 2,641 unique sequences. With `"lca"` and no expert file,
-assigning 300 reference sequences back with DADA2 1.30 gave the expected
-genus in 99.0% of cases and the expected species in 95.9%. That only checks that DADA2 reads the
-file correctly; it is not an accuracy estimate.
+On v16.3 it yields 2,641 unique sequences. With the defaults, assigning 300
+reference sequences back with DADA2 1.30 gave the expected genus in
+99.0% of cases and the expected species in 94.4%. That only checks that DADA2 reads
+the file correctly; it is not an accuracy estimate.
 
 ## Data and citation
 
