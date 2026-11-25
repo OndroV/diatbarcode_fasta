@@ -24,7 +24,7 @@
 #      the alignment column. It masks the primers in the "Rbcl-263bp"
 #      sequences and takes the most common start/end column pair.
 #   4. Cuts that window from every aligned rbcL sequence and filters:
-#      no terminal gaps (fragment fully covered), optionally no internal
+#      mandatory no terminal gaps (fragment fully covered) and default but optional: no internal
 #      gaps, no IUPAC ambiguity codes, no homopolymer > 8 nt (as in the
 #      original Rsyst/Diat.barcode procedure, doi:10.15454/HYRVUH).
 #   5. Rebuilds the lineage of each species by walking up the parent chain
@@ -68,7 +68,7 @@ suppressPackageStartupMessages({
 # SETTINGS ####################################################################
 
 ## Path to the downloaded Diat.barcode xlsx: ####
-dbfile <- "path/to/your/downloaded/2026-06-02-Diat.barcode_release-version 16.3.xlsx"
+dbfile <- "2026-06-02-Diat.barcode_release-version 16.3.xlsx"
 
 ## Output folder (created if missing). Reports and FASTA files go here. ####
 outdir <- "diatbarcode_dada2_out"
@@ -83,10 +83,10 @@ outdir <- "diatbarcode_dada2_out"
 ##               Empire;Kingdom;Subkingdom;Subphylum;Class;Subclass;Order;...
 BACKBONE <- "auto"
 
-## Primers (Vasselon et al. 2017). The 263 bp fragment excludes them. ####
-F_PRIMER <- "AGGTGAARYWAAAGGTTCWTAYTTAAA"  # Diat_rbcL_708F (mix)
-R_PRIMER <- "CCTTCTAATTTACCWACWACTG"       # R3 (mix)
-EXPECTED_LENGTH <- 263
+## Primers  #### 
+## (NOT ORIGINAL, BUT DEGENERATE SEQUENCE for simplicity in this script. IN LAB USE THE ORIGINAL versions 3 fwd / 2 rev from Vasselon et al. 2017). Length 263 bp is without primers (312 bp including primers) ####
+F_PRIMER <- "AGGTGAARYWAAAGGTTCWTAYTTAAA"  # Diat_rbcL_708F (degenerate sequence, NOT intended for lab use)
+R_PRIMER <- "CCTTCTAATTTACCWACWACTG"       # R3 (degenerate sequence, NOT intended for lab use)
 
 ## Values of "Amplified region" treated as rbcL (case-insensitive).
 ## NB: v16.1+ added ~1,200 sequences labelled "rbcL" (capital L).
