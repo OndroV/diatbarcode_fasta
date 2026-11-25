@@ -76,10 +76,11 @@ are applied only when the problem is present, and each one is logged. For future
 | `BOUNDS_OVERRIDE` | `NULL` | Set the fragment's alignment columns by hand, e.g. `c(start = 871, end = 1133)` |
 | `COMPRESS_FASTA` | `FALSE` | Write `.fa.gz` |
 | `RUN_DADA2_CHECK` | `TRUE` | Assign a sample of reference sequences back to check the file |
-| `CONFLICT_MODE` | `"lca"` | How shared sequences are resolved when you gave no input: `"lca"`, `"top"` or `"consensus"` |
+| `CONFLICT_MODE` | `"top"` | How shared sequences are resolved when there is no input: `"top"`, `"lca"` or `"consensus"` |
 | `CONSENSUS_MIN` | `0.8` | For `"consensus"`: share of records that must agree on a name |
 | `UNNAMED_YIELD` | `TRUE` | `sp.` / `cf.` / `aff.` records do not block a named species of the same genus |
 | `CURATION_FILE` | `"curation_conflicts.xlsx"` | Your curation sheet; created on the first run. `NULL` = no curation |
+| `EXPERT_FILE` | `"v9_correspondence.csv"` | Expert choices from v9 to start from; `NULL` or a missing file = none |
 
 ## Outputs
 
@@ -99,31 +100,44 @@ The CSV reports use `;` as the separator (`write.csv2`).
 ## Shared sequences and curation
 
 In v16.3, 223 of the 2,641 unique sequences belong to more than one species.
-The script resolves each of them in three steps:
+The script resolves each of them in this order:
 
 1. **Your input**, from the curation sheet (below), if there is any.
-2. **Unnamed records yield** (`UNNAMED_YIELD = TRUE`): records whose epithet
+2. **Expert choices from v9** (`EXPERT_FILE`). For v9, the Diat.barcode team
+   chose by hand one species for each shared sequence (column
+   `species_compromise` of `v9_correspondence.csv`, from the
+   [INRAE page](https://carrtel-collection.hub.inrae.fr/barcoding-databases/diat.barcode/pipelines-for-metabarcoding)).
+   Where you gave no input, the species they chose for the same 263 bp
+   sequence is marked `keep`. In v16.3 this applies to 172 shared sequences
+   and changes the result of 71. In 20 more, the v9 name matches no current
+   species (mostly renamed taxa, e.g. *Cyclotella meneghiniana* →
+   *Stephanocyclus meneghinianus*); the sheet shows it in `expert_choice` so
+   you can decide. The v9 choices can also be outdated names: e.g. v9 chose
+   *Navicula avium* where v16.3 also has *Haslea avium*.
+3. **Unnamed records yield** (`UNNAMED_YIELD = TRUE`): records whose epithet
    is `sp.`, `cf.`, `aff.` (or missing) are left out of the conflict when a
    named species of the same genus shares the sequence. `Navicula sp.` +
    `Navicula cryptocephala` then gives `Navicula cryptocephala`, not just
    `Navicula`. The genus is the one in the backbone, so `Pseudostaurosira sp.`
-   counts as a congener of `Staurosira` species. In v16.3 this takes 73 shared
-   sequences from genus to species level.
-3. **`CONFLICT_MODE`** for the species that are left:
-   - `"lca"` (default): the lowest rank all of them agree on.
-   - `"top"`: the species with the most records; a tie falls back to `"lca"`.
-     It assigns more reads to species, but also assigns more of them wrongly.
+   counts as a congener of `Staurosira` species.
+4. **`CONFLICT_MODE`** for the species that are left:
+   - `"top"` (default): the species with the most records; a tie falls back
+     to `"lca"`. This is closest to what the official files did.
+   - `"lca"`: the lowest rank all of them agree on. Safer, but many reads
+     stop at genus.
    - `"consensus"`: rank by rank from the top, a name is kept if at least
      `CONSENSUS_MIN` of the records agree on it. It sits between the other
      two, and one stray misidentified record no longer cuts the lineage back
      to phylum.
 
-The official files were curated by hand. For v9, the
-`v9_correspondence.csv` shows that each of the 120 shared sequences was given
-one of its member species, 84 of them the one with the most records. On
-v15.2, `"top"` with `UNNAMED_YIELD = TRUE` reproduces 2,334 of the 2,426
-official headers, against 2,280 for `"lca"` (2,223 for `"lca"` without
-`UNNAMED_YIELD`).
+With the defaults, 195 of the 223 shared sequences in v16.3 resolve to
+species (165 without the v9 choices, 73 with `"lca"`).
+
+The official files were curated by hand. In v9, each of the 120 shared
+sequences was given one of its member species, 84 of them the one with the
+most records. On v15.2, `"top"` with `UNNAMED_YIELD = TRUE` (no expert file)
+reproduces 2,334 of the 2,426 official headers, against 2,280 for `"lca"`
+(2,223 for `"lca"` without `UNNAMED_YIELD`).
 
 ### Curation sheet
 
@@ -140,6 +154,9 @@ You never edit the Diat.barcode xlsx. Instead:
      sequence). Dropping every row of a group leaves the sequence out.
    - `group_mode`: `lca`, `top` or `consensus` for this group only.
    - `comment`: free text.
+
+   Rows pre-filled from the v9 expert choices have `input_from = expert`. To
+   overrule one, change the decisions of that group or set its `group_mode`.
 
    `used`, `result` and `default_result` show what the script did with each
    row, and what it would do without your input. The `how_to` sheet in the
@@ -160,9 +177,9 @@ On the v15.2 xlsx, with `BACKBONE = "RCM"`, `DROP_IUPAC = FALSE` and
 as the official `diat_barcode_v15_2_tax_assign_dada2.fa`. For how the headers
 compare, see above.
 
-On v16.3 (default settings) it yields 2,641 unique sequences. Assigning 300
-reference sequences back with DADA2 1.30 gave the expected genus in 99.0% of
-cases and the expected species in 95.9%. That only checks that DADA2 reads the
+On v16.3 it yields 2,641 unique sequences. With `"lca"` and no expert file,
+assigning 300 reference sequences back with DADA2 1.30 gave the expected
+genus in 99.0% of cases and the expected species in 95.9%. That only checks that DADA2 reads the
 file correctly; it is not an accuracy estimate.
 
 ## Data and citation
