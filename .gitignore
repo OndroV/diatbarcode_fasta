@@ -11,3 +11,11 @@ diatbarcode_dada2_out/
 .Rhistory
 .RData
 .Rproj.user/
+
+# Office and OS temp/lock files (they contain user, computer and path names)
+.~lock.*#
+~$*
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini
