@@ -44,8 +44,9 @@
 #        report_sequence_species_conflicts.xlsx    -> curation sheet
 #        correspondence_<db>.csv                   -> every record: original
 #                                                     name, assigned name
-#      plus CSV reports (write.csv2, ";" separator) and a run summary that
-#      lists the taxLevels to give to assignTaxonomy().
+#        report_issues.xlsx                        -> all other reports, one
+#                                                     sheet each, with an overview
+#      and a run summary that lists the taxLevels to give to assignTaxonomy().
 #
 # CURATION WORKFLOW
 #   1. Run the script. If CURATION_FILE does not exist, it is created from
@@ -162,6 +163,37 @@ note <- function(...) {
 
 # FUNCTIONS ###################################################################
 
+# Reports are collected here and written to report_issues.xlsx at the end.
+reports <- list()
+add_report <- function(sheet, data, about) {
+  reports[[sheet]] <<- list(data = as.data.frame(data), about = about)
+}
+
+write_reports <- function(path) {
+  wb <- createWorkbook()
+  hdr <- createStyle(textDecoration = "bold", fgFill = "#D9D9D9", border = "bottom",
+                     wrapText = TRUE, valign = "top")
+  ov <- data.frame(sheet = names(reports),
+                   rows = vapply(reports, function(r) nrow(r$data), integer(1)),
+                   about = vapply(reports, `[[`, character(1), "about"))
+  addWorksheet(wb, "overview")
+  writeData(wb, "overview", c(paste("Database:", basename(dbfile)),
+                              "One sheet per report. 0 rows = nothing found."), colNames = FALSE)
+  writeData(wb, "overview", ov, startRow = 4, headerStyle = hdr)
+  setColWidths(wb, "overview", cols = 1:3, widths = c(26, 7, 110))
+  for (sh in names(reports)) {
+    d <- reports[[sh]]$data
+    if (nrow(d) == 0) next
+    addWorksheet(wb, sh)
+    writeData(wb, sh, d, headerStyle = hdr, keepNA = FALSE)
+    freezePane(wb, sh, firstActiveRow = 2)
+    addFilter(wb, sh, rows = 1, cols = seq_along(d))
+    w <- pmin(pmax(nchar(names(d)), vapply(d, function(x) max(c(0, nchar(as.character(x))), na.rm = TRUE), numeric(1))) + 2, 45)
+    setColWidths(wb, sh, cols = seq_along(d), widths = w)
+  }
+  saveWorkbook(wb, path, overwrite = TRUE)
+}
+
 # Normalise free-text names: trim, collapse internal whitespace.
 clean_name <- function(x) str_squish(as.character(x))
 
@@ -226,8 +258,7 @@ mask_primers <- function(seq, fwd_primer, rev_primer) {
 
 # Detect the start/end alignment columns of the amplicon in primer-masked
 # Rbcl-263bp sequences. Writes a diagnostic CSV of every boundary pair.
-find_amplicon_bounds <- function(seqs, expected_length = 263,
-                                 csv_path = "amplicon_bounds_diagnostics.csv") {
+find_amplicon_bounds <- function(seqs, expected_length = 263) {
   first_base <- function(s) { m <- regexpr("[A-Z]", s); ifelse(m == -1, NA, m) }
   last_base  <- function(s) {
     m <- regexpr("[A-Z](?=[^A-Z]*$)", s, perl = TRUE); ifelse(m == -1, NA, m)
@@ -245,23 +276,22 @@ find_amplicon_bounds <- function(seqs, expected_length = 263,
               example_sequence = substr(seqs[seq_index[1]], start[1], end[1]),
               .groups = "drop") %>%
     arrange(desc(count))
-  write.csv2(summ, csv_path, row.names = FALSE)
 
   preferred <- summ %>% filter(length == expected_length)
   if (nrow(preferred) == 0) {
     warning("No boundary pair of the expected length (", expected_length,
-            " bp). Using the most frequent pair; check ", csv_path,
+            " bp). Using the most frequent pair; check sheet fragment_bounds of report_issues.xlsx",
             call. = FALSE)
     chosen <- summ[1, ]
   } else {
     if (nrow(preferred) > 1) {
       warning("Several boundary pairs of the expected length. Using the most",
-              " frequent; check ", csv_path, call. = FALSE)
+              " frequent; check sheet fragment_bounds of report_issues.xlsx", call. = FALSE)
     }
     chosen <- preferred[1, ]
   }
   list(start = chosen$start, end = chosen$end,
-       length = chosen$length, count = chosen$count)
+       length = chosen$length, count = chosen$count, table = summ)
 }
 
 # Gap profile of a trimmed (aligned) window
@@ -663,6 +693,24 @@ seq_info <- seq_info %>%
   mutate(Species = clean_name(Species),
          `Amplified region` = clean_name(`Amplified region`))
 
+## The same Sequence ID twice among rbcL records (e.g. under two species names)
+dup_ids <- seq_info %>%
+  filter(tolower(`Amplified region`) %in% RBCL_REGIONS) %>%
+  transmute(seq_id = as.character(`Sequence ID`), region = `Amplified region`, Species,
+            aligned = .data[[seq_col]]) %>%
+  group_by(seq_id) %>%
+  filter(n() > 1) %>%
+  mutate(same_sequence_in_all_copies = n_distinct(aligned) == 1) %>%
+  ungroup() %>%
+  select(-aligned) %>%
+  arrange(seq_id)
+add_report("duplicate_sequence_ids", dup_ids,
+           "Sequence IDs that occur more than once among rbcL records; each copy is used as a separate record.")
+if (nrow(dup_ids) > 0) {
+  note(n_distinct(dup_ids$seq_id), " Sequence ID(s) occur more than once among rbcL records",
+       " (report_issues.xlsx: duplicate_sequence_ids): ", paste(unique(dup_ids$seq_id), collapse = ", "))
+}
+
 region_lc <- tolower(seq_info$`Amplified region`)
 is_263  <- region_lc == REGION_263
 is_rbcl <- region_lc %in% RBCL_REGIONS
@@ -694,8 +742,10 @@ if (is.null(BOUNDS_OVERRIDE)) {
   seqs_masked <- vapply(seq_info[[seq_col]][is_263], mask_primers, character(1),
                         fwd_primer = F_PRIMER, rev_primer = R_PRIMER,
                         USE.NAMES = FALSE)
-  bounds <- find_amplicon_bounds(seqs_masked, EXPECTED_LENGTH,
-                                 out("amplicon_bounds_diagnostics.csv"))
+  bounds <- find_amplicon_bounds(seqs_masked, EXPECTED_LENGTH)
+  add_report("fragment_bounds", bounds$table,
+             paste0("Start/end alignment columns of the 263 bp fragment in the Rbcl-263bp records",
+                    " (primers masked); the most frequent pair of the expected length is used."))
 } else {
   bounds <- list(start = BOUNDS_OVERRIDE[["start"]], end = BOUNDS_OVERRIDE[["end"]],
                  length = BOUNDS_OVERRIDE[["end"]] - BOUNDS_OVERRIDE[["start"]] + 1,
@@ -736,18 +786,20 @@ message("Filtering of ", nrow(seqs_trimmed), " aligned rbcL sequences:")
 print(table(coalesce(seqs_trimmed$fail_reason, "kept")))
 
 ## Reports on what was lost ####
-write.csv2(seqs_bad %>% select(seq_id, region, Species, fail_reason, n_gaps,
+add_report("removed_sequences",
+           seqs_bad %>% select(seq_id, region, Species, fail_reason, n_gaps,
                                pct_gaps, gap_at_start, gap_at_end, gaps_internal,
                                len, seq_aln),
-           out("report_removed_sequences.csv"), row.names = FALSE)
+           "rbcL records removed by the sequence filters, with the reason and the gap profile.")
 
 species_dropped <- setdiff(unique(seqs_trimmed$Species), unique(seqs_ok$Species))
 genus_dropped   <- setdiff(unique(seqs_trimmed$Genus_from_name), unique(seqs_ok$Genus_from_name))
 
-write.csv2(seqs_bad %>% filter(Species %in% species_dropped) %>% arrange(Species) %>%
+add_report("dropped_species",
+           seqs_bad %>% filter(Species %in% species_dropped) %>% arrange(Species) %>%
              select(Species, seq_id, fail_reason, n_gaps, gap_at_start, gap_at_end,
                     gaps_internal, seq_aln),
-           out("report_dropped_species.csv"), row.names = FALSE)
+           "Species that lost all their records in the filters (so they are not in the FASTA).")
 
 genus_retention <- seqs_trimmed %>%
   group_by(Genus = Genus_from_name) %>%
@@ -757,12 +809,13 @@ genus_retention <- seqs_trimmed %>%
             n_species_after  = n_distinct(Species[is.na(fail_reason)]),
             .groups = "drop") %>%
   mutate(genus_fully_dropped = n_seq_after == 0)
-write.csv2(genus_retention, out("report_genus_retention.csv"), row.names = FALSE)
+add_report("genus_retention", genus_retention,
+           "Records and species per genus before and after the filters.")
 
 if (length(species_dropped) > 0) {
   note(length(species_dropped), " species and ", length(genus_dropped),
-       " genera lost entirely in sequence filtering (report_dropped_species.csv,",
-       " report_genus_retention.csv). Genera lost: ",
+       " genera lost entirely in sequence filtering (report_issues.xlsx: dropped_species,",
+       " genus_retention). Genera lost: ",
        paste(sort(genus_dropped), collapse = ", "))
 }
 
@@ -814,14 +867,15 @@ for (i in seq_len(nrow(lineages))) {
 if (fill_x > 0) note(fill_x, " missing intermediate rank(s) filled with '<higher taxon>_X'.")
 
 lineages$complete <- complete.cases(lineages[, RANKS])
-if (any(!lineages$complete) || nrow(lineage_problems) > 0) {
-  rep_df <- lineages %>% filter(!complete) %>% select(all_of(RANKS)) %>%
-    mutate(problem = "incomplete lineage (left out of taxonomy FASTA)") %>%
-    bind_rows(lineage_problems %>% left_join(lineages %>% select(all_of(RANKS)), by = "Species"))
-  write.csv2(rep_df, out("taxonomic_linking_issues.csv"), row.names = FALSE)
+rep_df <- lineages %>% filter(!complete) %>% select(all_of(RANKS)) %>%
+  mutate(problem = "incomplete lineage (left out of taxonomy FASTA)") %>%
+  bind_rows(lineage_problems %>% left_join(lineages %>% select(all_of(RANKS)), by = "Species"))
+add_report("linking_issues", rep_df,
+           "Problems in the taxonomy sheets met while building lineages (several parents, unknown ranks, incomplete lineages).")
+if (nrow(rep_df) > 0) {
   note(sum(!lineages$complete), " species with incomplete lineage (left out of the taxonomy",
        " FASTA); ", n_distinct(lineage_problems$problem),
-       " distinct problem(s) while walking the backbone (taxonomic_linking_issues.csv): ",
+       " distinct problem(s) while walking the backbone (report_issues.xlsx: linking_issues): ",
        paste(head(unique(lineage_problems$problem), 5), collapse = "; "))
 }
 
@@ -830,10 +884,11 @@ if (any(!lineages$complete) || nrow(lineage_problems) > 0) {
 genus_mismatch <- lineages %>%
   filter(!is.na(Genus), word(Species, 1) != Genus) %>%
   select(Species, Genus_in_backbone = Genus)
+add_report("genus_name_mismatch", genus_mismatch,
+           "Species whose first word differs from their genus in the backbone.")
 if (nrow(genus_mismatch) > 0) {
-  write.csv2(genus_mismatch, out("report_genus_name_mismatch.csv"), row.names = FALSE)
   note(nrow(genus_mismatch), " species name(s) whose genus differs from the backbone",
-       " (report_genus_name_mismatch.csv): ",
+       " (report_issues.xlsx: genus_name_mismatch): ",
        paste0(head(genus_mismatch$Species, 10), " [", head(genus_mismatch$Genus_in_backbone, 10), "]",
               collapse = "; "))
 }
@@ -842,9 +897,10 @@ if (nrow(genus_mismatch) > 0) {
 near_dup <- tibble(Species = unique(seqs_ok$Species)) %>%
   mutate(key = gsub("[ _.]", "", tolower(Species))) %>%
   group_by(key) %>% filter(n() > 1) %>% ungroup()
+add_report("near_duplicate_names", near_dup,
+           "Species names that differ only by case, spaces, '_' or '.' (probably the same taxon).")
 if (nrow(near_dup) > 0) {
-  write.csv2(near_dup, out("report_near_duplicate_species_names.csv"), row.names = FALSE)
-  note("Possibly duplicated species names (report_near_duplicate_species_names.csv): ",
+  note("Possibly duplicated species names (report_issues.xlsx: near_duplicate_names): ",
        paste(near_dup$Species, collapse = " | "))
 }
 
@@ -982,10 +1038,11 @@ if (length(amb_seqs) > 0) {
 final <- derep %>% filter(include)
 
 tree_issues <- check_tree(final, RANKS)
+add_report("taxa_several_parents", tree_issues,
+           "Taxa that end up with more than one parent lineage in the FASTA.")
 if (nrow(tree_issues) > 0) {
-  write.csv2(tree_issues, out("report_taxa_with_several_parents.csv"), row.names = FALSE)
   note(n_distinct(tree_issues$taxon), " taxa have more than one parent lineage",
-       " (report_taxa_with_several_parents.csv).")
+       " (report_issues.xlsx: taxa_several_parents).")
 }
 
 stopifnot(!anyDuplicated(final$seq_trim),
@@ -1037,6 +1094,8 @@ if (RUN_DADA2_CHECK && requireNamespace("dada2", quietly = TRUE)) {
 
 
 # SUMMARY #####################################################################
+
+write_reports(out("report_issues.xlsx"))
 
 writeLines(c(paste("Database:", basename(dbfile)),
              paste("Run:", format(Sys.time())),

@@ -89,12 +89,9 @@ case) are handled and logged. Future releases may need adjustments.
 | `README_run_summary.txt` | Counts, `taxLevels`, settings, and every fix or warning from the run |
 | `report_sequence_species_conflicts.xlsx` | Sequences shared by more than one species: your input, the result and why, comparison with the expert file, Sequence IDs and lineages. Doubles as the curation sheet |
 | `correspondence_<db>.csv` | One row per record: Sequence ID, reference ID, original name, assigned name and rank, how it was resolved, lineage, sequence (like `v9_correspondence.csv`) |
-| `report_near_duplicate_species_names.csv` | Names that differ only by case, spaces, `_` or `.` |
-| `report_genus_name_mismatch.csv` | Species whose first word differs from the genus in the backbone |
-| `taxonomic_linking_issues.csv` | Taxa with no parent, or with several parents, in the taxonomy sheets |
-| `report_removed_sequences.csv`, `report_dropped_species.csv`, `report_genus_retention.csv` | Records removed by the sequence filters, and the species and genera lost as a result |
+| `report_issues.xlsx` | All other reports, one sheet each, with an `overview` sheet (rows per report, what it shows): removed records and why, species and genera lost in the filters, taxonomy linking problems, genus/name mismatches, near-duplicate names, duplicated Sequence IDs, taxa with several parents, fragment boundaries |
 
-The CSV reports use `;` as the separator (`write.csv2`).
+The correspondence CSV uses `;` as the separator (`write.csv2`).
 
 ## Shared sequences and curation
 
