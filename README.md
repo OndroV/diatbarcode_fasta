@@ -49,7 +49,7 @@ They depend on the taxonomic backbone you chose.
 ## What the script does
 
 1. Reads `sequences_info` and the taxonomy sheets (`taxo_RCM`, plus
-   `taxo_Kociolek` from v16.3 or `taxo_Adl` up to v16.2).
+   `taxo_Kociolek` from v16.3).
 2. Finds the 263 bp fragment in the rbcL alignment column by masking the
    primers in the `Rbcl-263bp` records.
 3. Cuts that window from every aligned rbcL record. It keeps only records that
@@ -63,17 +63,16 @@ They depend on the taxonomic backbone you chose.
 6. Writes the FASTA file, a correspondence table (every record, its original
    and assigned name) and the reports.
 
-Fixes for known problems in specific releases (for example the unnamed
-subkingdom in `taxo_Adl` of v15.x, or the new `rbcL` region label in v16.3)
-are applied only when the problem is present, and each one is logged. For future releases, the script might need adjustments for new problems.
+Known quirks of specific releases (for example the new `rbcL` region label
+in v16.1+, or species names that differ from the taxonomy sheets only by
+case) are handled and logged. Future releases may need adjustments.
 
 ### Main settings
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `BACKBONE` | `"auto"` | `"Kociolek"` (default when the sheet exists), `"RCM"` (layout of the official v15.2 FASTA) or `"Adl"` (v15.x–v16.2, 10 ranks) |
+| `BACKBONE` | `"auto"` | `"Kociolek"` (default when the sheet exists, v16.3+) or `"RCM"` (layout of the official v15.2 FASTA) |
 | `DROP_IUPAC` | `TRUE` | Drop records with ambiguous bases. The official v15.2 FASTA kept them. |
-| `KEEP_INFRAME_DELETIONS` | `FALSE` | Keep records whose internal gaps add up to a multiple of 3 nt |
 | `BOUNDS_OVERRIDE` | `NULL` | Set the fragment's alignment columns by hand, e.g. `c(start = 871, end = 1133)` |
 | `COMPRESS_FASTA` | `FALSE` | Write `.fa.gz` |
 | `RUN_DADA2_CHECK` | `TRUE` | Assign a sample of reference sequences back to check the file |

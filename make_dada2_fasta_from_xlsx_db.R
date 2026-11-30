@@ -17,15 +17,16 @@
 # ---------------------------------------------------------------------------
 # WHAT IT DOES
 #   1. Reads sequences_info and the taxonomy sheets (taxo_RCM, and
-#      taxo_Kociolek from v16.3 or taxo_Adl up to v16.2).
-#   2. Applies version-specific fixes to the taxonomy sheets. Each fix runs
-#      only if the problem is still present, and each one is logged.
+#      taxo_Kociolek from v16.3).
+#   2. Aligns species names that differ from the taxonomy sheets only by
+#      case (logged).
 #   3. Locates the 263 bp fragment (Diat_rbcL_708F / R3 primers removed) in
 #      the alignment column. It masks the primers in the "Rbcl-263bp"
 #      sequences and takes the most common start/end column pair.
 #   4. Cuts that window from every aligned rbcL sequence and filters:
-#      mandatory no terminal gaps (fragment fully covered) and default but optional: no internal
-#      gaps, no IUPAC ambiguity codes, no homopolymer > 8 nt (as in the
+#      always no terminal gaps (fragment fully covered) and no internal
+#      gaps; by default also no IUPAC ambiguity codes (DROP_IUPAC) and no
+#      homopolymer > 8 nt (MAX_HOMOPOLYMER) (as in the
 #      original Rsyst/Diat.barcode procedure, doi:10.15454/HYRVUH).
 #   5. Rebuilds the lineage of each species by walking up the parent chain
 #      of the chosen taxonomic backbone (falling back to taxo_RCM above the
@@ -85,8 +86,6 @@ outdir <- "diatbarcode_dada2_out"
 ##               -> Kingdom;Subkingdom;Phylum;Class;Order;Family;Genus;Species
 ##  "RCM"      : taxo_RCM only; same 8 ranks; reproduces the official
 ##               v15.2 DADA2 FASTA layout
-##  "Adl"      : taxo_Adl (v15.x - v16.2) above family, 10 ranks
-##               Empire;Kingdom;Subkingdom;Subphylum;Class;Subclass;Order;...
 BACKBONE <- "auto"
 
 ## Primers  #### 
@@ -106,8 +105,6 @@ REGION_263   <- "rbcl-263bp"   # used to locate the fragment
 BOUNDS_OVERRIDE <- NULL
 
 ## Quality filters ####
-KEEP_INFRAME_DELETIONS <- FALSE # TRUE keeps sequences whose internal gaps
-                                # total a multiple of 3 nt (exported ungapped)
 DROP_IUPAC        <- TRUE       # drop sequences with N, R, Y, ... in window.
                                 # The official v15.2 FASTA kept them (56 seqs).
 MAX_HOMOPOLYMER   <- 8          # drop if a homopolymer is longer than this
@@ -139,11 +136,6 @@ CURATION_FILE <- "curation_conflicts.xlsx"
 ## species in that release (so the experts really chose), and only if the
 ## chosen name is still among the species. NULL or a missing file = none.
 EXPERT_FILE <- "v9_correspondence.csv"
-
-## Fixes for the taxo_Adl sheet of v15.x (used only with BACKBONE = "Adl").
-ADL_SUBKINGDOM_NAME <- "Diatomeae"
-ADL_KINGDOM_NAME    <- "Diatomista"
-ADL_EMPIRE_NAME     <- "Eukaryota"
 
 ## Compress FASTA output (.fa.gz, which DADA2 reads directly) ####
 COMPRESS_FASTA <- FALSE
@@ -657,12 +649,11 @@ check_tree <- function(lineage_df, ranks) {
 sheets_avail <- excel_sheets(dbfile)
 seq_info <- read_excel(dbfile, sheet = "sequences_info", guess_max = 1e5)
 taxo_RCM <- read_taxo_sheet(dbfile, "taxo_RCM")
-taxo_Adl <- if ("taxo_Adl" %in% sheets_avail) read_taxo_sheet(dbfile, "taxo_Adl") else NULL
 taxo_Koc <- if ("taxo_Kociolek" %in% sheets_avail) read_taxo_sheet(dbfile, "taxo_Kociolek") else NULL
 
 if (BACKBONE == "auto") BACKBONE <- if (!is.null(taxo_Koc)) "Kociolek" else "RCM"
 if (BACKBONE == "Kociolek" && is.null(taxo_Koc)) stop("No taxo_Kociolek sheet in this release.")
-if (BACKBONE == "Adl" && is.null(taxo_Adl)) stop("No taxo_Adl sheet in this release (removed in v16.3).")
+if (!BACKBONE %in% c("Kociolek", "RCM")) stop("BACKBONE must be \"auto\", \"Kociolek\" or \"RCM\".")
 message("Taxonomic backbone: ", BACKBONE)
 
 seq_col <- find_alignment_column(seq_info)
@@ -680,37 +671,9 @@ message("Sequences by 'Amplified region' used: ",
               table(seq_info$`Amplified region`[is_rbcl]), sep = " = ", collapse = ", "))
 
 
-# 2. VERSION-SPECIFIC FIXES OF THE TAXONOMY SHEETS ############################
-# Each block checks whether the problem exists before changing anything.
+# 2. SPECIES NAMES ###########################################################
 
-if (BACKBONE == "Adl") {
-  ## 2a. Families in taxo_RCM missing from taxo_Adl (v15.x: Radialiplicataceae)
-  missing_fam <- taxo_RCM %>%
-    filter(rank == "family",
-           !tolower(name) %in% tolower(taxo_Adl$name[taxo_Adl$rank == "family"]),
-           tolower(parent) %in% tolower(taxo_Adl$name[taxo_Adl$rank == "order"]))
-  if (nrow(missing_fam) > 0) {
-    taxo_Adl <- bind_rows(taxo_Adl, missing_fam)
-    note("Copied famil(y/ies) from taxo_RCM to taxo_Adl: ", paste(missing_fam$name, collapse = ", "))
-  }
-  ## 2b-d. Unnamed subkingdom and missing parents (v15.2, v15.3)
-  raw_adl <- read_excel(dbfile, sheet = "taxo_Adl") %>%
-    transmute(name = clean_name(`taxon name`), rank = str_extract(tolower(rank), "^[a-z]+"),
-              parent = clean_name(`parent taxon name`))
-  if (any(raw_adl$rank == "subkingdom" & is.na(raw_adl$name), na.rm = TRUE)) {
-    taxo_Adl <- bind_rows(taxo_Adl, tibble(name = ADL_SUBKINGDOM_NAME, rank = "subkingdom",
-                                           parent = ADL_KINGDOM_NAME))
-    note("taxo_Adl: subkingdom row had no name; set to '", ADL_SUBKINGDOM_NAME, "'.")
-  }
-  sp_na <- taxo_Adl$rank == "subphylum" & is.na(taxo_Adl$parent)
-  if (any(sp_na)) {
-    taxo_Adl$parent[sp_na] <- ADL_SUBKINGDOM_NAME
-    note("taxo_Adl: ", sum(sp_na), " subphyla had no parent; set to '", ADL_SUBKINGDOM_NAME, "'.")
-  }
-  taxo_Adl <- distinct(taxo_Adl)
-}
-
-## 2e. Species spelling: align with the taxonomy sheets where only case differs
+## Species spelling: align with the taxonomy sheets where only case differs
 known_species <- unique(c(taxo_RCM$name[taxo_RCM$rank == "species"],
                           taxo_Koc$name[taxo_Koc$rank == "species"]))
 canon <- setNames(known_species, tolower(known_species))
@@ -761,8 +724,7 @@ seqs_trimmed <- seqs_trimmed %>%
   mutate(fail_reason = case_when(
     len == 0                                    ~ "no data in window",
     gap_at_start > 0 | gap_at_end > 0           ~ "incomplete (terminal gaps)",
-    gaps_internal > 0 & !KEEP_INFRAME_DELETIONS ~ "internal gaps",
-    gaps_internal > 0 & gaps_internal %% 3 != 0 ~ "internal gaps (frameshift)",
+    gaps_internal > 0                           ~ "internal gaps",
     DROP_IUPAC & iupac                          ~ "IUPAC ambiguity code",
     homopol > MAX_HOMOPOLYMER                   ~ "homopolymer",
     TRUE ~ NA_character_))
@@ -807,46 +769,18 @@ if (length(species_dropped) > 0) {
 
 # 5. LINEAGE OF EACH SPECIES ##################################################
 
-if (BACKBONE == "Adl") {
-  # species -> genus -> family from taxo_RCM, family -> kingdom from taxo_Adl
-  sheets <- list(Adl = taxo_Adl, RCM = taxo_RCM)
-  OUT_RANKS <- c(Empire = "empire", Kingdom = "kingdom", Subkingdom = "subkingdom",
-                 Subphylum = "subphylum", Class = "class", Subclass = "subclass",
-                 Order = "order", Family = "family", Genus = "genus", Species = "species")
-} else if (BACKBONE == "Kociolek") {
-  sheets <- list(Kociolek = taxo_Koc, RCM = taxo_RCM)
-  OUT_RANKS <- c(Kingdom = "kingdom", Subkingdom = "subkingdom", Phylum = "phylum",
-                 Class = "class", Order = "order", Family = "family",
-                 Genus = "genus", Species = "species")
-} else {
-  sheets <- list(RCM = taxo_RCM)
-  OUT_RANKS <- c(Kingdom = "kingdom", Subkingdom = "subkingdom", Phylum = "phylum",
-                 Class = "class", Order = "order", Family = "family",
-                 Genus = "genus", Species = "species")
-}
+# Kociolek: taxo_Kociolek, with taxo_RCM for taxa it lacks and above phylum
+sheets <- if (BACKBONE == "Kociolek") list(Kociolek = taxo_Koc, RCM = taxo_RCM) else list(RCM = taxo_RCM)
+OUT_RANKS <- c(Kingdom = "kingdom", Subkingdom = "subkingdom", Phylum = "phylum",
+               Class = "class", Order = "order", Family = "family",
+               Genus = "genus", Species = "species")
 RANKS <- names(OUT_RANKS)
 
-# With Adl, species/genus links come from taxo_RCM (taxo_Adl starts at family)
-walk_sheets <- function(sp) {
-  if (BACKBONE == "Adl") {
-    l1 <- walk_lineage(sp, "species", list(RCM = taxo_RCM), max_steps = 2)
-    fam <- l1["family"]
-    if (is.na(fam)) return(l1)
-    l2 <- walk_lineage(fam, "family", sheets)
-    lin <- c(l1, l2[names(l2) != "family"])
-    attr(lin, "problems") <- c(attr(l1, "problems"), attr(l2, "problems"))
-    lin
-  } else {
-    walk_lineage(sp, "species", sheets)
-  }
-}
-
 species_list <- sort(unique(seqs_ok$Species))
-walks <- lapply(species_list, walk_sheets)
+walks <- lapply(species_list, walk_lineage, start_rank = "species", sheets = sheets)
 
 lineages <- map_dfr(walks, function(l) as_tibble(as.list(setNames(unname(l[OUT_RANKS]), RANKS))))
 lineages$Species <- species_list
-if (BACKBONE == "Adl") lineages$Empire <- ADL_EMPIRE_NAME
 
 lineage_problems <- tibble(Species = rep(species_list, lengths(lapply(walks, attr, "problems"))),
                            problem = unlist(lapply(walks, attr, "problems")))
@@ -858,10 +792,7 @@ if (any(no_genus)) {
        paste(lineages$Species[no_genus], collapse = ", "))
   for (i in which(no_genus)) {
     g <- word(lineages$Species[i], 1)
-    l <- walk_lineage(g, "genus", if (BACKBONE == "Adl") list(RCM = taxo_RCM) else sheets)
-    if (BACKBONE == "Adl" && !is.na(l["family"])) {
-      l <- c(l, walk_lineage(l["family"], "family", sheets)[-1])
-    }
+    l <- walk_lineage(g, "genus", sheets)
     for (r in RANKS[RANKS != "Species"]) {
       if (!is.na(l[OUT_RANKS[[r]]])) lineages[[r]][i] <- l[OUT_RANKS[[r]]]
     }
