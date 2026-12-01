@@ -135,33 +135,61 @@ reproduces 2,334 of the 2,426 official headers, against 2,280 for `"lca"`
 
 ### Curation sheet
 
-You never edit the Diat.barcode xlsx. Instead:
+There are two xlsx files, and only one of them is yours to edit:
 
-1. Run the script. If `CURATION_FILE` does not exist yet, it is created from
-   `report_sequence_species_conflicts.xlsx`.
-2. Open it. Rows with the same `group` share one sequence; the worst
-   conflicts (highest rank) come first. Read `result` and `why`. Where you
-   disagree, write in the **yellow `decision` column**:
-   - `keep`: this species is right. Only the rows marked `keep` are used.
-     One `keep` gives that species; several give the lowest rank they share
-     (e.g. two *Navicula* species give *Navicula*).
-   - `drop`: this record is wrong for this sequence (e.g. misidentified). The
-     other rows are then resolved by the automatic rule; the expert choice is
-     no longer used for that group. Dropping every row leaves the sequence out
-     of the FASTA.
+| File | What it is | Edit it? |
+|---|---|---|
+| `curation_conflicts.xlsx` (`CURATION_FILE`, next to the script) | **Your working copy.** The script reads it at every run and never changes it. | **Yes** |
+| `diatbarcode_dada2_out/report_sequence_species_conflicts.xlsx` | **Report**, rewritten at every run. It shows the result of your input and, after a new release, the new groups. | **No** (changes would be lost) |
 
-   `comment` is free text. Read-only columns: `role` (what happened to each
-   row), `expert_comparison` (with the v9 file: `same species as in v9`,
-   `new since v9: …`, `v9 had only …`, `not in v9`). The `how_to` sheet in the file explains the
-   same.
-3. Run the script again.
+You never edit the Diat.barcode xlsx either.
+
+**Workflow**
+
+1. Run the script. On the first run it creates `curation_conflicts.xlsx`.
+2. Open it and read the `START_HERE` sheet. Then go through the groups in the
+   `conflicts` sheet. Each group is one shared sequence; the worst conflicts
+   (different families, orders, ...) come first.
+   - For each group, read `group_result` (the name that goes into the FASTA)
+     and `group_why` (how it was decided).
+   - If you agree, do nothing.
+   - If you disagree, write in the **yellow `decision` column**:
+     - `keep`: this species is right. Only rows marked `keep` are used. One
+       `keep` gives that species; several give the lowest rank they share
+       (two *Navicula* species give *Navicula*).
+     - `drop`: this record is wrong for this sequence (e.g. misidentified).
+       The remaining rows are resolved by the automatic rule; the expert
+       choice is then not used. Dropping every row leaves the sequence out of
+       the FASTA.
+   - `comment` is free text for your notes.
+3. Save, and run the script again.
+4. Check the new report: `group_result`, `group_why` and `role` show the
+   effect of your input. Input that matches nothing any more is listed in its
+   `unused_input` sheet.
+5. After a new Diat.barcode release, run the script with the new xlsx; the
+   report then contains your input plus the new groups. Save the report over
+   your `curation_conflicts.xlsx` and continue there.
+
+**Columns.** A banner row and the header colours separate two blocks:
+
+- **Blue, whole group** (same value on every row of a group): `group`,
+  `group_result`, `group_why`, `group_vs_v9`, `group_conflict_rank`.
+  With the v9 file, `group_vs_v9` compares the sequence now with v9:
+  `same species and records as in v9`, `same species as in v9; records
+  changed: A 1->5`, `added since v9: …`, `v9 also had: …`, `v9 had only …
+  (no expert decision)`, `sequence not in v9`. Groups that changed are the
+  ones the experts did not see, or whose record counts may now speak for
+  another species.
+- **Green, per row** (one species): `decision` and `comment` (yellow, your
+  input), `Species`, `n_seq` (its records with this sequence), `n_seq_v9`
+  (the same in v9; 0 = not there), `role` (what happened to this row, e.g.
+  `chosen by experts (v9)`, `not chosen by experts (v9)`, `not in v9 (new;
+  experts did not see it)`, `most records`, `yields to named congener`,
+  `kept by you`), then lineage, record IDs and the sequence.
 
 Your input is matched by **sequence + species name**, not by row or group
-number, so it carries over to later releases. The report written by each run
-copies your input and lists input that no longer matches anything in the
-`unused_input` sheet (for example a record corrected in the new release).
-Save that report as your next `CURATION_FILE` to also get the conflicts of a
-new release.
+number, so it carries over to later releases. Rows can be sorted and
+filtered freely; do not change `Species` and `sequence`.
 
 ## Self-check
 

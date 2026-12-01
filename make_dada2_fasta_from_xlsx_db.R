@@ -51,10 +51,9 @@
 # CURATION WORKFLOW
 #   1. Run the script. If CURATION_FILE does not exist, it is created from
 #      the conflict report.
-#   2. Open CURATION_FILE. Each group is one shared sequence; the column
-#      "why" says in one sentence how it was resolved. Where you disagree,
-#      write keep or drop in the yellow "decision" column. The "how_to"
-#      sheet explains the values.
+#   2. Open CURATION_FILE and read its START_HERE sheet. Each group is one
+#      shared sequence; "group_why" says in one sentence how it was resolved.
+#      Where you disagree, write keep or drop in the yellow "decision" column.
 #   3. Run the script again. Your input is matched by sequence + species
 #      name, so it carries over to new releases. The new report in `outdir`
 #      shows your input and its result; you can use it as your next
@@ -478,8 +477,10 @@ resolve_group <- function(d) {
       exact <- hit & key_name(d$Species) == key_name(d$exp_choice)
       hit <- if (any(exact)) exact else seq_len(n) == which(hit)[which.max(d$n_seq[hit])]
     }
+    new_sp <- d$n_seq_exp %in% 0
     role[hit] <- sprintf("chosen by experts (%s)", expert_label)
-    role[!hit] <- sprintf("not chosen by experts (%s)", expert_label)
+    role[!hit & !new_sp] <- sprintf("not chosen by experts (%s)", expert_label)
+    role[!hit & new_sp] <- sprintf("not in %s (new; experts did not see it)", expert_label)
     r <- list(rows = hit, why = sprintf("Experts chose %s (%s)", d$exp_choice[1], expert_label))
     source <- "experts"
   } else {
@@ -495,7 +496,7 @@ resolve_group <- function(d) {
 # Expert correspondence file: species of each 263 bp sequence in that
 # release, and the experts' choice.
 read_expert <- function(path) {
-  empty <- tibble(seq_trim = character(), exp_species = list(), exp_choice = character())
+  empty <- tibble(seq_trim = character(), exp_n = list(), exp_choice = character())
   if (is.null(path)) return(empty)
   if (!file.exists(path)) {
     note("EXPERT_FILE '", path, "' not found; no expert choices used.")
@@ -515,18 +516,34 @@ read_expert <- function(path) {
               choice = clean_name(gsub("_", " ", species_compromise))) %>%
     filter(seq_trim != "") %>%
     group_by(seq_trim) %>%
-    summarise(exp_species = list(sort(unique(sp))), exp_choice = dplyr::first(choice), .groups = "drop")
+    summarise(exp_n = list(table(sp)), exp_choice = dplyr::first(choice), .groups = "drop")
 }
 
-# One sentence comparing the species of a sequence now and in the expert file
-compare_expert <- function(now, old) {
-  if (is.null(old)) return(sprintf("not in %s", expert_label))
-  added <- now[!key_name(now) %in% key_name(old)]
-  gone  <- old[!key_name(old) %in% key_name(now)]
-  if (length(added) == 0 && length(gone) == 0) return(sprintf("same species as in %s", expert_label))
-  if (length(old) == 1) return(sprintf("%s had only %s", expert_label, old))
-  paste(c(if (length(added)) sprintf("new since %s: %s", expert_label, fmt_list(added)),
-          if (length(gone)) sprintf("%s also had: %s", expert_label, fmt_list(gone))), collapse = "; ")
+# Compare a shared sequence now and in the expert file (whole group).
+# `now_n` and `old_n` are record counts named by species (old_n NULL if the
+# sequence is not in the file). Returns a category and one sentence.
+compare_expert <- function(now_n, old_n) {
+  L <- expert_label
+  if (is.null(old_n)) return(c("absent", sprintf("sequence not in %s", L)))
+  old_n <- setNames(as.integer(old_n), names(old_n))
+  added <- names(now_n)[!key_name(names(now_n)) %in% key_name(names(old_n))]
+  gone  <- names(old_n)[!key_name(names(old_n)) %in% key_name(names(now_n))]
+  common <- names(now_n)[key_name(names(now_n)) %in% key_name(names(old_n))]
+  before <- old_n[match(key_name(common), key_name(names(old_n)))]
+  changed <- common[now_n[common] != before]
+  counts <- if (length(changed)) paste0("records changed: ", fmt_list(sprintf("%s %d->%d", changed,
+             before[match(changed, common)], now_n[changed]))) else NULL
+  if (length(old_n) == 1) {
+    return(c("single", paste(c(sprintf("%s had only %s (%d), so no expert decision", L, names(old_n), old_n),
+                               if (length(added)) sprintf("added since: %s", fmt_list(added))), collapse = "; ")))
+  }
+  if (!length(added) && !length(gone)) {
+    if (is.null(counts)) return(c("same", sprintf("same species and records as in %s", L)))
+    return(c("counts", sprintf("same species as in %s; %s", L, counts)))
+  }
+  c("changed", paste(c(if (length(added)) sprintf("added since %s: %s", L, fmt_list(added)),
+                       if (length(gone)) sprintf("%s also had: %s", L, fmt_list(gone)),
+                       counts), collapse = "; "))
 }
 
 # Read the user's curation sheet. Returns one row per (sequence, species).
@@ -535,6 +552,9 @@ read_curation <- function(path) {
                   decision = character(), comment = character())
   if (is.null(path) || !file.exists(path)) return(empty)
   x <- read_excel(path, sheet = "conflicts", col_types = "text")
+  if (!"sequence" %in% names(x)) {  # banner row above the headers
+    x <- read_excel(path, sheet = "conflicts", col_types = "text", skip = 1)
+  }
   if (!all(c("sequence", "Species") %in% names(x))) {
     stop(path, ": sheet 'conflicts' needs the columns 'sequence' and 'Species'.")
   }
@@ -568,86 +588,137 @@ read_curation <- function(path) {
   x
 }
 
-# Write the conflict / curation workbook.
-write_curation_sheet <- function(rep, unused, path) {
-  has_expert <- "expert_comparison" %in% names(rep)
+# Write the conflict / curation workbook. `kind` = "report" (rewritten at
+# every run) or "curation" (the user's working copy).
+write_curation_sheet <- function(rep, unused, path, kind = c("report", "curation")) {
+  kind <- match.arg(kind)
+  has_expert <- nrow(expert) > 0
+  L <- expert_label
+  cur_name <- if (is.null(CURATION_FILE)) "your curation file" else basename(CURATION_FILE)
   wb <- createWorkbook()
+  addWorksheet(wb, "START_HERE")
   addWorksheet(wb, "conflicts")
-  addWorksheet(wb, "how_to")
   if (nrow(unused) > 0) addWorksheet(wb, "unused_input")
   addWorksheet(wb, "lists", visible = FALSE)
   writeData(wb, "lists", c("keep", "drop"), startCol = 1, colNames = FALSE)
 
-  hdr <- createStyle(textDecoration = "bold", fgFill = "#D9D9D9",
-                     border = "bottom", wrapText = TRUE, valign = "top")
-  writeData(wb, "conflicts", rep, headerStyle = hdr, keepNA = FALSE)
-  n <- nrow(rep); rows <- seq_len(n) + 1
-  in_cols <- match(c("decision", "comment"), names(rep))
-  odd <- which(rep$group %% 2 == 1) + 1
-  if (length(odd) > 0) {
-    addStyle(wb, "conflicts", createStyle(fgFill = "#EAF1FB"), rows = odd,
-             cols = seq_along(rep), gridExpand = TRUE)
-  }
-  addStyle(wb, "conflicts", createStyle(fgFill = "#FFF2CC", border = "TopBottomLeftRight",
-                                         borderColour = "#BF9000"),
-           rows = rows, cols = in_cols, gridExpand = TRUE)
-  addStyle(wb, "conflicts", createStyle(fgFill = "#FFD966", textDecoration = "bold",
-                                         border = "bottom", wrapText = TRUE, valign = "top"),
-           rows = 1, cols = in_cols)
+  # --- conflicts sheet: row 1 = block banner, row 2 = headers, data from row 3
+  n <- nrow(rep); rows <- seq_len(n) + 2
+  grp_cols <- which(startsWith(names(rep), "group"))
+  row_cols <- setdiff(seq_along(rep), grp_cols)
+  in_cols  <- match(c("decision", "comment"), names(rep))
+  col_grp <- "#BDD7EE"; col_row <- "#C6E0B4"; col_in <- "#FFD966"
+  writeData(wb, "conflicts", rep, startRow = 2, keepNA = FALSE)
+  writeData(wb, "conflicts", "WHOLE GROUP  (one sequence: same value on every row of the group)",
+            startRow = 1, startCol = min(grp_cols))
+  writeData(wb, "conflicts", "PER ROW  (one species in that sequence)  -  yellow = your input",
+            startRow = 1, startCol = min(row_cols))
+  mergeCells(wb, "conflicts", rows = 1, cols = grp_cols)
+  mergeCells(wb, "conflicts", rows = 1, cols = row_cols)
+  banner <- function(fill) createStyle(textDecoration = "bold", fgFill = fill, fontSize = 12,
+                                       border = "TopBottomLeftRight")
+  addStyle(wb, "conflicts", banner(col_grp), rows = 1, cols = grp_cols, gridExpand = TRUE)
+  addStyle(wb, "conflicts", banner(col_row), rows = 1, cols = row_cols, gridExpand = TRUE)
+  hdr <- function(fill) createStyle(textDecoration = "bold", fgFill = fill, border = "bottom",
+                                    wrapText = TRUE, valign = "top")
+  addStyle(wb, "conflicts", hdr(col_grp), rows = 2, cols = grp_cols)
+  addStyle(wb, "conflicts", hdr(col_row), rows = 2, cols = row_cols)
+  addStyle(wb, "conflicts", hdr(col_in), rows = 2, cols = in_cols)
+  # group columns: light blue on every row, so they read as one block
+  addStyle(wb, "conflicts", createStyle(fgFill = "#EAF1FB"), rows = rows, cols = grp_cols, gridExpand = TRUE)
+  # thick line above each new group
+  first <- rows[!duplicated(rep$group)]
+  addStyle(wb, "conflicts", createStyle(border = "top", borderStyle = "medium"),
+           rows = first, cols = seq_along(rep), gridExpand = TRUE, stack = TRUE)
+  addStyle(wb, "conflicts", createStyle(fgFill = "#FFF2CC"), rows = rows, cols = in_cols,
+           gridExpand = TRUE, stack = TRUE)
   if (n > 0) suppressWarnings({  # openxlsx 4.2.5 warns spuriously here
     dataValidation(wb, "conflicts", cols = in_cols[1], rows = rows, type = "list",
                    value = "'lists'!$A$1:$A$2")
   })
-  freezePane(wb, "conflicts", firstActiveRow = 2, firstActiveCol = match("Species", names(rep)) + 1)
-  addFilter(wb, "conflicts", rows = 1, cols = seq_along(rep))
-  widths <- c(group = 7, decision = 10, comment = 25, Species = 34, n_seq = 7,
-              role = 24, result = 32, why = 55, expert_comparison = 40, conflict_rank = 11,
+  freezePane(wb, "conflicts", firstActiveRow = 3, firstActiveCol = match("Species", names(rep)) + 1)
+  addFilter(wb, "conflicts", rows = 2, cols = seq_along(rep))
+  widths <- c(group = 7, group_result = 30, group_why = 50, group_conflict_rank = 11,
+              decision = 10, comment = 22, Species = 32, n_seq = 7, role = 30,
               seq_ids = 22, sequence = 30)
+  widths[paste0("group_vs_", L)] <- 45
+  widths[paste0("n_seq_", L)] <- 9
   setColWidths(wb, "conflicts", cols = seq_along(rep),
-               widths = ifelse(names(rep) %in% names(widths), widths[names(rep)], 18))
+               widths = ifelse(names(rep) %in% names(widths), widths[names(rep)], 16))
 
-  writeData(wb, "how_to", c(
-    "HOW TO USE THIS SHEET",
+  # --- START_HERE sheet
+  head_txt <- if (kind == "report") c(
+    "THIS IS A REPORT. IT IS REWRITTEN AT EVERY RUN: DO NOT EDIT IT, YOUR CHANGES WOULD BE LOST.",
+    sprintf("It already contains everything you wrote in %s.", cur_name),
+    sprintf("To curate: close %s, save this file over it (same name, same folder as before), and edit that one.", cur_name),
+    "Do this also after a new Diat.barcode release, to get the new groups into your curation file.")
+  else c(
+    "THIS IS YOUR CURATION FILE. EDIT IT HERE; THE SCRIPT READS IT AT EVERY RUN.",
+    "The script never changes this file. After each run, the report in the output folder shows",
+    "the result of your input (and new groups after a new release); see step 5.")
+  txt <- c(
+    head_txt,
     "",
-    "Each group (same 'group' number) is one 263 bp sequence found in records of several species.",
-    "Each row is one of those species. The worst conflicts (highest rank) come first.",
-    "'why' says how the group was resolved, 'result' is the name that goes into the FASTA,",
-    "'role' says what happened to each row.",
+    "WHAT THIS IS",
+    "Each GROUP is one 263 bp sequence that occurs in records of several species. Each ROW is one",
+    "of those species. The FASTA can only give one name per sequence, so each group is resolved.",
+    "The worst conflicts (different families, orders, ...) come first.",
     "",
-    "A group is resolved by the first rule that applies:",
+    "WHAT TO DO",
+    "1. Go through the groups in sheet 'conflicts'. For each group read 'group_result' (the name that",
+    "   goes into the FASTA) and 'group_why' (how it was decided).",
+    "2. If you agree: do nothing. Empty = keep the automatic / expert result.",
+    "3. If you disagree: write in the yellow 'decision' column of the rows:",
+    "     keep - this species is right. Only rows marked keep are used. One keep = that species;",
+    "            several keeps = the lowest rank they share (two Navicula species give Navicula).",
+    "     drop - this record is wrong for this sequence (e.g. misidentified). The remaining rows",
+    "            are resolved automatically (rule 3 below; the expert choice is then not used).",
+    "            Dropping every row leaves the sequence out of the FASTA.",
+    "   'comment' is free text for your notes; it is kept from run to run.",
+    sprintf("4. Save %s and run the script again.", cur_name),
+    "5. Check the new report (output folder): 'group_result', 'group_why' and 'role' show the effect",
+    "   of your input. Input that matches nothing any more is listed in sheet 'unused_input'.",
+    "",
+    "Do not change the 'Species' and 'sequence' columns: your input is matched by sequence + species,",
+    "so it also works for later releases. Rows can be sorted and filtered freely.",
+    "",
+    "HOW A GROUP IS DECIDED (first rule that applies)",
     "  1. Your input in 'decision'.",
     if (has_expert) c(
-      sprintf("  2. The expert choice of an earlier release (here %s), if that release already had", expert_label),
-      "     this sequence in several species and the chosen name is still one of them.")
+      sprintf("  2. The expert choice of %s (EXPERT_FILE), if %s already had this sequence in several", L, L),
+      "     species (so the experts really chose) and the chosen name is still one of them.")
     else "  2. (no expert file was given)",
-    "  3. Automatic: sp./cf./aff. records yield to a named species of the same genus,",
-    "     then the species with the most records wins (CONFLICT_MODE 'top'; a tie gives the",
-    "     common rank of the tied species) or the common rank of all (CONFLICT_MODE 'lca').",
+    "  3. Automatic: sp./cf./aff. records yield to a named species of the same genus; then the",
+    "     species with the most records wins (CONFLICT_MODE 'top'; a tie gives the rank the tied",
+    "     species share) or the rank all species share (CONFLICT_MODE 'lca').",
     "",
-    "decision (yellow, per row; leave empty where you agree):",
-    "  keep - this species is right. Only the rows marked keep are used.",
-    "         One keep = that species. Several keeps = the lowest rank they share",
-    "         (e.g. two Navicula species give Navicula).",
-    "  drop - this record is wrong for this sequence (e.g. misidentified). The other rows",
-    "         are then resolved automatically (rule 3; the expert choice is not used).",
-    "         Dropping every row leaves the sequence out of the FASTA.",
-    "comment (yellow): free text, kept from run to run.",
-    "",
+    "COLUMNS",
+    "Blue = whole group (same on every row of the group):",
+    "  group               - group number",
+    "  group_result        - name that goes into the FASTA, with its rank",
+    "  group_why           - which rule decided, in one sentence",
     if (has_expert) c(
-      sprintf("'expert_comparison' compares the species of this sequence with %s (EXPERT_FILE):", expert_label),
-      sprintf("  'same species as in %s', 'new since %s: ...', '%s had only ...', 'not in %s'.",
-              expert_label, expert_label, expert_label, expert_label),
-      "  Groups that are new or changed since then are the ones the experts did not see."),
-    "",
-    "Your input is matched by sequence + species name. Keep the 'sequence' and 'Species' columns",
-    "as they are. Input that no longer matches a conflict (e.g. the record was corrected in a new",
-    "release) is listed in the 'unused_input' sheet of the report.",
-    "",
-    "After a run, the report in the output folder carries all your input over; save it as your",
-    "curation file to also get the conflicts of a new release."), colNames = FALSE)
-  setColWidths(wb, "how_to", cols = 1, widths = 110)
-  addStyle(wb, "how_to", createStyle(textDecoration = "bold"), rows = 1, cols = 1)
-  if (nrow(unused) > 0) writeData(wb, "unused_input", unused, headerStyle = hdr)
+      sprintf("  group_vs_%-10s - this sequence now vs in %s: 'same species and records',", L, L),
+      sprintf("                        'records changed: A 1->5', 'added since %s: ...', '%s had only ...',", L, L),
+      sprintf("                        'sequence not in %s'. Groups that changed are ones the experts did not see.", L)),
+    "  group_conflict_rank - highest rank at which the species disagree",
+    "Green = per row (this species only):",
+    "  decision, comment   - your input (yellow)",
+    "  Species, n_seq      - species name and its number of records with this sequence",
+    if (has_expert) sprintf("  n_seq_%-13s - its number of records with this sequence in %s (0 = not there)", L, L),
+    "  role                - what happened to this row: kept / dropped by you,",
+    if (has_expert) sprintf("                        chosen / not chosen by experts (%s), not in %s (new),", L, L),
+    "                        yields to named congener, most / fewer records, ...",
+    "  lineage, seq_ids, sequence - lineage of this species, its record IDs, the shared sequence")
+  writeData(wb, "START_HERE", txt, colNames = FALSE)
+  setColWidths(wb, "START_HERE", cols = 1, widths = 120)
+  addStyle(wb, "START_HERE", createStyle(textDecoration = "bold", fontSize = 12,
+                                         fontColour = if (kind == "report") "#C00000" else "#375623"),
+           rows = seq_along(head_txt)[1:2], cols = 1)
+  addStyle(wb, "START_HERE", createStyle(textDecoration = "bold"),
+           rows = which(txt %in% c("WHAT THIS IS", "WHAT TO DO", "COLUMNS",
+                                   "HOW A GROUP IS DECIDED (first rule that applies)")), cols = 1)
+  if (nrow(unused) > 0) writeData(wb, "unused_input", unused, headerStyle = hdr("#D9D9D9"))
   saveWorkbook(wb, path, overwrite = TRUE)
 }
 
@@ -941,10 +1012,13 @@ amb <- seq_species %>% filter(n_species > 1)
 amb_seqs <- unique(amb$seq_trim)
 amb_split <- split(amb, amb$seq_trim)[amb_seqs]
 amb_split <- lapply(amb_split, function(d) {
-  old <- d$exp_species[[1]]
-  d$expert_comparison <- compare_expert(d$Species, old)
+  old_n <- d$exp_n[[1]]
+  cmp <- compare_expert(setNames(d$n_seq, d$Species), old_n)
+  d$exp_cat <- cmp[1]; d$expert_comparison <- cmp[2]
+  d$n_seq_exp <- if (is.null(old_n)) NA_integer_ else
+    coalesce(as.integer(old_n)[match(key_name(d$Species), key_name(names(old_n)))], 0L)
   # the expert choice counts only if that release had a conflict and the name is still there
-  ok <- length(old) > 1 && any(norm_name(d$Species) == norm_name(d$exp_choice[1]), na.rm = TRUE)
+  ok <- length(old_n) > 1 && any(norm_name(d$Species) == norm_name(d$exp_choice[1]), na.rm = TRUE)
   if (!ok) d$exp_choice <- NA_character_
   d
 })
@@ -985,16 +1059,22 @@ if (length(amb_seqs) > 0) {
   conflict_report <- map_dfr(grp_order, function(g) {
     d <- amb_split[[g]]; r <- res[[g]]
     tibble(group = match(g, grp_order),
+           group_result = r$result, group_why = r$why,
+           group_vs = d$expert_comparison,
+           group_conflict_rank = lca_rank[[g]],
            decision = d$decision, comment = d$comment,
-           Species = d$Species, n_seq = d$n_seq,
-           role = r$role, result = r$result, why = r$why,
-           expert_comparison = d$expert_comparison,
-           conflict_rank = lca_rank[[g]]) %>%
+           Species = d$Species, n_seq = d$n_seq, n_seq_exp = d$n_seq_exp,
+           role = r$role) %>%
       bind_cols(d[, rev(RANKS[-length(RANKS)])]) %>%
       mutate(seq_ids = d$seq_ids, sequence = d$seq_trim) %>%
       arrange(desc(n_seq))
   })
-  if (nrow(expert) == 0) conflict_report$expert_comparison <- NULL
+  if (nrow(expert) == 0) {
+    conflict_report$group_vs <- NULL; conflict_report$n_seq_exp <- NULL
+  } else {
+    names(conflict_report)[names(conflict_report) == "group_vs"] <- paste0("group_vs_", expert_label)
+    names(conflict_report)[names(conflict_report) == "n_seq_exp"] <- paste0("n_seq_", expert_label)
+  }
 
   unused_input <- curation %>%
     filter(!is.na(decision) | !is.na(comment)) %>%
@@ -1006,9 +1086,9 @@ if (length(amb_seqs) > 0) {
   }
 
   f_rep <- out("report_sequence_species_conflicts.xlsx")
-  write_curation_sheet(conflict_report, unused_input, f_rep)
+  write_curation_sheet(conflict_report, unused_input, f_rep, "report")
   if (!is.null(CURATION_FILE) && !file.exists(CURATION_FILE)) {
-    file.copy(f_rep, CURATION_FILE)
+    write_curation_sheet(conflict_report, unused_input, CURATION_FILE, "curation")
     note("Created the curation sheet ", CURATION_FILE,
          ": write keep/drop in the yellow column where needed and run the script again.")
   }
@@ -1017,12 +1097,14 @@ if (length(amb_seqs) > 0) {
   note(length(amb_seqs), " sequences are shared by >1 species (report_sequence_species_conflicts.xlsx); ",
        nrow(deep), " of them across families or higher ranks (likely misidentified records): ",
        paste(head(deep$Species_all, 10), collapse = " || "))
-  ec <- map_chr(amb_split, ~ .x$expert_comparison[1])
+  ec <- table(factor(map_chr(amb_split, ~ .x$exp_cat[1]),
+                      levels = c("same", "counts", "changed", "single", "absent")))
   if (nrow(expert) > 0) {
-    same <- sprintf("same species as in %s", expert_label); absent <- sprintf("not in %s", expert_label)
-    note("Compared with ", expert_label, ": ", sum(ec == same), " shared sequence(s) have the same",
-         " species, ", sum(ec == absent), " are not in it, ", sum(!ec %in% c(same, absent)),
-         " changed; expert choice used for ", sum(shared$source == "experts"), ".")
+    note("Compared with ", expert_label, ": ", ec[["same"]], " shared sequence(s) with the same species",
+         " and records, ", ec[["counts"]], " with the same species but other record counts, ",
+         ec[["changed"]], " with species added or gone, ", ec[["single"]], " with only one species in ",
+         expert_label, ", ", ec[["absent"]], " not in it; expert choice used for ",
+         sum(shared$source == "experts"), ".")
   }
   note("Shared sequences resolved by: ", paste(names(table(shared$source)), table(shared$source),
                                                sep = " = ", collapse = ", "), ".")
