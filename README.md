@@ -119,12 +119,12 @@ Each of them is resolved by the **first rule that applies**:
 
    **Exception:** if the record counts changed since that release and the
    automatic rule (3) now gives a different single species, that species is
-   suggested instead, and both rows are flagged `CHECK` in `role`. Example:
+   used instead; `role` and `why` say so. Example:
    v9 experts chose *Gomphoneis minuta* (6 records then); in v16.3 it has 1
    record and the new *Gomphadelpha kociolekii* has 10, so *G. kociolekii* is
-   suggested. Mark one of them `keep` to confirm. If nothing changed, the
-   expert choice stays even where it is not the species with the most
-   records (21 groups in v16.3).
+   used (mark *G. minuta* `keep` to keep the experts' choice). If nothing
+   changed, the expert choice stays even where it is not the species with
+   the most records (21 groups in v16.3).
 3. **Automatic**: records whose epithet is `sp.`, `cf.`, `aff.` (or missing)
    yield to a named species of the same genus (`UNNAMED_YIELD`; the genus is
    the one in the backbone). Then `CONFLICT_MODE` decides among the rest:
@@ -137,8 +137,8 @@ The sheet says for each group, in one sentence (`why`), which rule decided
 and how.
 
 In v16.3, with the defaults and the v9 file, the expert choice decides 100
-shared sequences, 13 are suggested against it because the records changed
-(flagged `CHECK`), and the automatic rule decides 110; 187 of the 223 resolve
+shared sequences, 13 go against it because the records changed, and the
+automatic rule decides 110; 187 of the 223 resolve
 to species. Compared with v9: 72 shared sequences have the same species and
 records, 29 the same species but other record counts, 21 have species added
 or gone, 70 had only one species in v9, and 31 are not in v9. All but the
@@ -172,8 +172,7 @@ the same layout but is not read by the script; edits there are lost.
    `conflicts` sheet. Each group is one shared sequence; the worst conflicts
    (different families, orders, ...) come first.
    - For each group, read `result` (the name that goes into the FASTA) and
-     `why` (how it was decided). Rows whose `role` starts with `CHECK` need a
-     look.
+     `why` (how it was decided).
    - If you agree, do nothing.
    - If you disagree, write in the **yellow `decision` column**:
      - `keep`: this species is right. Only rows marked `keep` are used. One
@@ -197,7 +196,7 @@ the same layout but is not read by the script; edits there are lost.
 the **whole group** (same value on all its rows) and which ones the **single
 row** (one species):
 
-- Whole group: `group`, `result`, `why`, `expert_comparison` (this sequence
+- Whole group: `group`, `result` (bold), `why`, `expert_comparison` (this sequence
   now vs in the expert file, e.g. `same species and records as in v9`,
   `records changed: A 1->5`, `added since v9: …`, `v9 also had: …`,
   `v9 had only …`, `sequence not in v9`), `conflict_rank`, `sequence`.
@@ -205,7 +204,7 @@ row** (one species):
   (its records with this sequence), `n_seq_v9` (the same in v9; 0 = not
   there), `role` (what happened to this row, e.g. `chosen by experts (v9)`,
   `not chosen by experts (v9)`, `not in v9 (new; experts did not see it)`,
-  `CHECK: suggested ...`, `most records`, `yields to named congener`,
+  `most records now (10); experts (v9) chose …`, `most records`, `yields to named congener`,
   `kept by you`), lineage, `seq_ids`.
 
 Your input is matched by **sequence + species name**, not by row or group

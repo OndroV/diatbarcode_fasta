@@ -22,3 +22,7 @@ desktop.ini
 
 # Output folders of the script
 diatbarcode_dada2_*/
+
+# Windows "Zone.Identifier" streams copied into WSL
+*:Zone.Identifier
+*Zone.Identifier

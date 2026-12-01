@@ -80,6 +80,18 @@ suppressPackageStartupMessages({
 ## Path to the downloaded Diat.barcode xlsx: ####
 dbfile <- "2026-06-02-Diat.barcode_release-version 16.3.xlsx"
 
+## Expert file (optional): expert choices from an earlier release ####
+## A correspondence file like
+## v9_correspondence.csv from the INRAE "pipelines for metabarcoding" page.
+## It needs the columns `sequence` (263 bp), `species_compromise` (the name
+## the experts chose for that sequence) and the original names in a column
+## `species_v<release>` (e.g. `species_v9`); that release ("v9") labels it
+## in the reports.
+## A choice is used only for a sequence that was already shared by several
+## species in that release (so the experts really chose), and only if the
+## chosen name is still among the species. NULL or a missing file = none.
+EXPERT_FILE <- "v9_correspondence.csv"
+
 ## Output folder (created if missing). Reports and FASTA files go here. ####
 ## NULL = "diatbarcode_dada2_<release>", e.g. diatbarcode_dada2_v16.3
 outdir <- NULL
@@ -131,17 +143,6 @@ UNNAMED_TOKENS <- c("sp.", "sp", "spp.", "spp", "cf.", "cf", "aff.", "aff")
 ## and comments; the previous version is saved as *_previous.xlsx).
 ## NULL = no curation file.
 CURATION_FILE <- "curation_conflicts.xlsx"
-
-## Expert choices from an earlier release: a correspondence file like
-## v9_correspondence.csv from the INRAE "pipelines for metabarcoding" page.
-## It needs the columns `sequence` (263 bp), `species_compromise` (the name
-## the experts chose for that sequence) and the original names in a column
-## `species_v<release>` (e.g. `species_v9`); that release ("v9") labels it
-## in the reports.
-## A choice is used only for a sequence that was already shared by several
-## species in that release (so the experts really chose), and only if the
-## chosen name is still among the species. NULL or a missing file = none.
-EXPERT_FILE <- "v9_correspondence.csv"
 
 ## Compress FASTA output (.fa.gz, which DADA2 reads directly) ####
 COMPRESS_FASTA <- FALSE
@@ -507,13 +508,17 @@ resolve_group <- function(d) {
     } else {
       win <- alt$rows
       role <- alt$role
-      role[win] <- sprintf("CHECK: suggested (most records now: %d); experts (%s) chose %s",
+      role[win] <- sprintf("most records now (%d); experts (%s) chose %s",
                            d$n_seq[win], L, exp_sp)
-      role[hit] <- sprintf("CHECK: chosen by experts (%s), but records changed (%d -> %d)",
-                           L, d$n_seq_exp[hit], d$n_seq[hit])
+      role[hit] <- if (d$n_seq_exp[hit] == d$n_seq[hit]) {
+        sprintf("chosen by experts (%s); other species' records changed", L)
+      } else {
+        sprintf("chosen by experts (%s), but its records changed (%d -> %d)",
+                L, d$n_seq_exp[hit], d$n_seq[hit])
+      }
       r <- list(rows = win, why = sprintf(paste0(
-        "CHECK: records changed since %s; %s now has the most records (%d of %d), ",
-        "experts had chosen %s. Mark one of them keep to confirm"),
+        "Records changed since %s: %s now has the most records (%d of %d); ",
+        "experts had chosen %s"),
         L, d$Species[win], d$n_seq[win], sum(d$n_seq), exp_sp))
       source <- "experts overruled"
     }
@@ -673,11 +678,8 @@ write_curation_sheet <- function(rep, unused, path, kind = c("curation", "snapsh
   addStyle(wb, "conflicts", createStyle(fgFill = "#FFD966", textDecoration = "bold",
                                          border = "bottom", wrapText = TRUE, valign = "top"),
            rows = 2, cols = in_cols)
-  flag <- rows[startsWith(rep$role, "CHECK")]
-  if (length(flag) > 0) {
-    addStyle(wb, "conflicts", createStyle(fontColour = "#C00000", textDecoration = "bold"),
-             rows = flag, cols = match("role", names(rep)), stack = TRUE)
-  }
+  addStyle(wb, "conflicts", createStyle(textDecoration = "bold"), rows = rows,
+           cols = match("result", names(rep)), stack = TRUE)
   if (n > 0) suppressWarnings({  # openxlsx 4.2.5 warns spuriously here
     dataValidation(wb, "conflicts", cols = in_cols[1], rows = rows, type = "list",
                    value = "'lists'!$A$1:$A$2")
@@ -715,7 +717,7 @@ write_curation_sheet <- function(rep, unused, path, kind = c("curation", "snapsh
     "",
     "WHAT TO DO",
     "1. Go through the groups in sheet 'conflicts'. For each group read 'result' (the name that goes",
-    "   into the FASTA) and 'why' (how it was decided). Rows whose 'role' starts with CHECK need a look.",
+    "   into the FASTA) and 'why' (how it was decided).",
     "2. If you agree: do nothing. Empty = keep the automatic / expert result.",
     "3. If you disagree: write in the yellow 'decision' column of the rows:",
     "     keep - this species is right. Only rows marked keep are used. One keep = that species;",
@@ -736,8 +738,8 @@ write_curation_sheet <- function(rep, unused, path, kind = c("curation", "snapsh
     if (has_expert) c(
       sprintf("  2. The expert choice of %s (EXPERT_FILE), if %s already had this sequence in several", L, L),
       "     species and the chosen name is still one of them. Exception: if the records changed since",
-      sprintf("     %s and rule 3 now gives another single species, that species is suggested instead and", L),
-      "     both rows are flagged CHECK in 'role'.")
+      sprintf("     %s and rule 3 now gives another single species, that species is used instead; 'role'", L),
+      "     and 'why' say so.")
     else "  2. (no expert file was given)",
     "  3. Automatic: sp./cf./aff. records yield to a named species of the same genus; then the",
     "     species with the most records wins (CONFLICT_MODE 'top'; a tie gives the rank the tied",
@@ -749,7 +751,7 @@ write_curation_sheet <- function(rep, unused, path, kind = c("curation", "snapsh
     "  Species, n_seq      - species name and its number of records with this sequence",
     if (has_expert) sprintf("  n_seq_%-13s - its number of records with this sequence in %s (0 = not there)", L, L),
     "  role                - what happened to this row (kept / dropped by you, most / fewer records,",
-    if (has_expert) sprintf("                        chosen / not chosen by experts (%s), not in %s (new), CHECK ...)", L, L)
+    if (has_expert) sprintf("                        chosen / not chosen by experts (%s), not in %s (new), ...)", L, L)
     else "                        yields to named congener, ...)",
     "  lineage, seq_ids    - lineage of this species and its record IDs",
     "Whole group (same on all rows of the group):",
@@ -1171,7 +1173,7 @@ if (length(amb_seqs) > 0) {
          ec[["changed"]], " with species added or gone, ", ec[["single"]], " with only one species in ",
          expert_label, ", ", ec[["absent"]], " not in it; expert choice used for ",
          sum(shared$source == "experts"), ", overruled by changed record counts for ",
-         sum(shared$source == "experts overruled"), " (flagged CHECK).")
+         sum(shared$source == "experts overruled"), ".")
   }
   note("Shared sequences resolved by: ", paste(names(table(shared$source)), table(shared$source),
                                                sep = " = ", collapse = ", "), ".")
