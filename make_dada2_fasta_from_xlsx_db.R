@@ -39,25 +39,28 @@
 #        c. automatic: "sp.", "cf.", "aff." records yield to a named species
 #           of the same genus (UNNAMED_YIELD), then CONFLICT_MODE ("top" or
 #           "lca") decides among the rest.
-#   7. Writes:
-#        <db>_tax_assign_dada2.fa                  -> dada2::assignTaxonomy()
-#        report_sequence_species_conflicts.xlsx    -> curation sheet
-#        correspondence_<db>.csv                   -> every record: original
-#                                                     name, assigned name
-#        report_issues.xlsx                        -> all other reports, one
-#                                                     sheet each, with an overview
-#      and a run summary that lists the taxLevels to give to assignTaxonomy().
+#   7. Writes, into a folder named after the release (e.g. diatbarcode_dada2_v16.3):
+#        <db>_tax_assign_dada2.fa                   -> dada2::assignTaxonomy()
+#        report_sequence_species_conflicts_<v>.xlsx -> snapshot of the conflicts
+#        correspondence_<v>.csv                     -> every record: original
+#                                                      name, assigned name
+#        report_issues_<v>.xlsx                     -> all other reports, one
+#                                                      sheet each, with an overview
+#        README_run_summary_<v>.txt                 -> counts, taxLevels, notes
+#      and updates your curation file (CURATION_FILE).
 #
 # CURATION WORKFLOW
-#   1. Run the script. If CURATION_FILE does not exist, it is created from
-#      the conflict report.
-#   2. Open CURATION_FILE and read its START_HERE sheet. Each group is one
-#      shared sequence; "group_why" says in one sentence how it was resolved.
-#      Where you disagree, write keep or drop in the yellow "decision" column.
-#   3. Run the script again. Your input is matched by sequence + species
-#      name, so it carries over to new releases. The new report in `outdir`
-#      shows your input and its result; you can use it as your next
-#      CURATION_FILE. The original xlsx is never modified.
+#   1. Run the script. It creates CURATION_FILE (curation_conflicts.xlsx).
+#   2. Open it and read its START_HERE sheet. Each group is one shared
+#      sequence; "why" says in one sentence how it was resolved. Where you
+#      disagree, write keep or drop in the yellow "decision" column. Save
+#      and close the file.
+#   3. Run the script again. It reads your input, then rewrites
+#      CURATION_FILE: your decisions and comments are kept, all other
+#      columns are updated, new groups of a new release are added, and the
+#      previous version is saved as <name>_previous.xlsx. Your input is
+#      matched by sequence + species name, so it carries over to new
+#      releases. The script never writes to the Diat.barcode xlsx (dbfile).
 # ---------------------------------------------------------------------------
 
 suppressPackageStartupMessages({
@@ -78,7 +81,8 @@ suppressPackageStartupMessages({
 dbfile <- "2026-06-02-Diat.barcode_release-version 16.3.xlsx"
 
 ## Output folder (created if missing). Reports and FASTA files go here. ####
-outdir <- "diatbarcode_dada2_out"
+## NULL = "diatbarcode_dada2_<release>", e.g. diatbarcode_dada2_v16.3
+outdir <- NULL
 
 ## Taxonomic backbone ####
 ##  "auto"     : taxo_Kociolek if the sheet exists (v16.3+), otherwise taxo_RCM
@@ -122,8 +126,10 @@ CONFLICT_MODE <- "top"
 UNNAMED_YIELD <- TRUE
 UNNAMED_TOKENS <- c("sp.", "sp", "spp.", "spp", "cf.", "cf", "aff.", "aff")
 
-## Your curation sheet (xlsx). Created from the conflict report on the first
-## run if it does not exist. NULL = ignore curation, never create the file.
+## Your curation file (xlsx). Created on the first run; at every later run
+## the script reads your input and rewrites the file (keeping your decisions
+## and comments; the previous version is saved as *_previous.xlsx).
+## NULL = no curation file.
 CURATION_FILE <- "curation_conflicts.xlsx"
 
 ## Expert choices from an earlier release: a correspondence file like
@@ -149,9 +155,13 @@ RUN_DADA2_CHECK <- TRUE
 RANK_ORDER <- c("species", "genus", "family", "order", "subclass", "class",
                 "subphylum", "phylum", "subkingdom", "kingdom", "empire")
 
+db_stem <- gsub(" ", "_", tools::file_path_sans_ext(basename(dbfile)))
+# Release label from the file name ("...release-version 16.3.xlsx" -> "v16.3")
+db_version <- str_match(basename(dbfile), "(?i)version[ _-]*([0-9]+(\\.[0-9]+)*)")[, 2]
+db_version <- if (is.na(db_version)) db_stem else paste0("v", db_version)
+if (is.null(outdir)) outdir <- paste0("diatbarcode_dada2_", db_version)
 dir.create(outdir, showWarnings = FALSE, recursive = TRUE)
 out <- function(x) file.path(outdir, x)
-db_stem <- gsub(" ", "_", tools::file_path_sans_ext(basename(dbfile)))
 issues <- character()  # summary of things to look at
 note <- function(...) {
   msg <- paste0(...)
@@ -162,7 +172,7 @@ note <- function(...) {
 
 # FUNCTIONS ###################################################################
 
-# Reports are collected here and written to report_issues.xlsx at the end.
+# Reports are collected here and written to report_issues_<version>.xlsx at the end.
 reports <- list()
 add_report <- function(sheet, data, about) {
   reports[[sheet]] <<- list(data = as.data.frame(data), about = about)
@@ -279,13 +289,13 @@ find_amplicon_bounds <- function(seqs, expected_length = 263) {
   preferred <- summ %>% filter(length == expected_length)
   if (nrow(preferred) == 0) {
     warning("No boundary pair of the expected length (", expected_length,
-            " bp). Using the most frequent pair; check sheet fragment_bounds of report_issues.xlsx",
+            " bp). Using the most frequent pair; check sheet fragment_bounds of report_issues_*.xlsx",
             call. = FALSE)
     chosen <- summ[1, ]
   } else {
     if (nrow(preferred) > 1) {
       warning("Several boundary pairs of the expected length. Using the most",
-              " frequent; check sheet fragment_bounds of report_issues.xlsx", call. = FALSE)
+              " frequent; check sheet fragment_bounds of report_issues_*.xlsx", call. = FALSE)
     }
     chosen <- preferred[1, ]
   }
@@ -477,12 +487,36 @@ resolve_group <- function(d) {
       exact <- hit & key_name(d$Species) == key_name(d$exp_choice)
       hit <- if (any(exact)) exact else seq_len(n) == which(hit)[which.max(d$n_seq[hit])]
     }
-    new_sp <- d$n_seq_exp %in% 0
-    role[hit] <- sprintf("chosen by experts (%s)", expert_label)
-    role[!hit & !new_sp] <- sprintf("not chosen by experts (%s)", expert_label)
-    role[!hit & new_sp] <- sprintf("not in %s (new; experts did not see it)", expert_label)
-    r <- list(rows = hit, why = sprintf("Experts chose %s (%s)", d$exp_choice[1], expert_label))
-    source <- "experts"
+    L <- expert_label
+    exp_sp <- d$Species[hit][1]
+    # If the records changed since that release and the automatic rule now
+    # gives another single species, suggest that one and flag both rows.
+    alt <- NULL
+    if (d$exp_cat[1] %in% c("counts", "changed")) {
+      d2 <- d; d2$exp_choice <- NA_character_
+      a <- resolve_group(d2)
+      if (sum(a$rows) == 1 && !any(a$rows & hit)) alt <- a
+    }
+    if (is.null(alt)) {
+      new_sp <- d$n_seq_exp %in% 0
+      role[hit] <- sprintf("chosen by experts (%s)", L)
+      role[!hit & !new_sp] <- sprintf("not chosen by experts (%s)", L)
+      role[!hit & new_sp] <- sprintf("not in %s (new; experts did not see it)", L)
+      r <- list(rows = hit, why = sprintf("Experts chose %s (%s)", d$exp_choice[1], L))
+      source <- "experts"
+    } else {
+      win <- alt$rows
+      role <- alt$role
+      role[win] <- sprintf("CHECK: suggested (most records now: %d); experts (%s) chose %s",
+                           d$n_seq[win], L, exp_sp)
+      role[hit] <- sprintf("CHECK: chosen by experts (%s), but records changed (%d -> %d)",
+                           L, d$n_seq_exp[hit], d$n_seq[hit])
+      r <- list(rows = win, why = sprintf(paste0(
+        "CHECK: records changed since %s; %s now has the most records (%d of %d), ",
+        "experts had chosen %s. Mark one of them keep to confirm"),
+        L, d$Species[win], d$n_seq[win], sum(d$n_seq), exp_sp))
+      source <- "experts overruled"
+    }
   } else {
     r <- auto(rep(TRUE, n), sprintf("Automatic (%s): ", CONFLICT_MODE))
     source <- "auto"
@@ -490,7 +524,7 @@ resolve_group <- function(d) {
   lin <- if (any(r$rows)) lin_of(r$rows) else setNames(rep(NA_character_, length(RANKS)), RANKS)
   include <- any(r$rows) && all(d$complete[r$rows])
   list(lineage = lin, include = include, role = role, source = source,
-       why = r$why, result = result_label(lin, include))
+       why = r$why, result = result_label(lin, include), rows = r$rows)
 }
 
 # Expert correspondence file: species of each 263 bp sequence in that
@@ -534,7 +568,7 @@ compare_expert <- function(now_n, old_n) {
   counts <- if (length(changed)) paste0("records changed: ", fmt_list(sprintf("%s %d->%d", changed,
              before[match(changed, common)], now_n[changed]))) else NULL
   if (length(old_n) == 1) {
-    return(c("single", paste(c(sprintf("%s had only %s (%d), so no expert decision", L, names(old_n), old_n),
+    return(c("single", paste(c(sprintf("%s had only %s (%d)", L, names(old_n), old_n),
                                if (length(added)) sprintf("added since: %s", fmt_list(added))), collapse = "; ")))
   }
   if (!length(added) && !length(gone)) {
@@ -554,6 +588,10 @@ read_curation <- function(path) {
   x <- read_excel(path, sheet = "conflicts", col_types = "text")
   if (!"sequence" %in% names(x)) {  # banner row above the headers
     x <- read_excel(path, sheet = "conflicts", col_types = "text", skip = 1)
+  }
+  # input that matched nothing in an earlier run is kept in sheet unused_input
+  if ("unused_input" %in% excel_sheets(path)) {
+    x <- bind_rows(x, read_excel(path, sheet = "unused_input", col_types = "text"))
   }
   if (!all(c("sequence", "Species") %in% names(x))) {
     stop(path, ": sheet 'conflicts' needs the columns 'sequence' and 'Species'.")
@@ -588,13 +626,17 @@ read_curation <- function(path) {
   x
 }
 
-# Write the conflict / curation workbook. `kind` = "report" (rewritten at
-# every run) or "curation" (the user's working copy).
-write_curation_sheet <- function(rep, unused, path, kind = c("report", "curation")) {
+# Write the conflict workbook. kind = "curation" (CURATION_FILE, the user's
+# working copy, read by the script) or "snapshot" (copy in the output folder,
+# not read by the script).
+GROUP_COLS <- c("group", "result", "why", "expert_comparison", "conflict_rank", "sequence")
+
+write_curation_sheet <- function(rep, unused, path, kind = c("curation", "snapshot")) {
   kind <- match.arg(kind)
   has_expert <- nrow(expert) > 0
   L <- expert_label
-  cur_name <- if (is.null(CURATION_FILE)) "your curation file" else basename(CURATION_FILE)
+  cur_name <- if (is.null(CURATION_FILE)) "the curation file" else basename(CURATION_FILE)
+  prev_name <- paste0(tools::file_path_sans_ext(cur_name), "_previous.xlsx")
   wb <- createWorkbook()
   addWorksheet(wb, "START_HERE")
   addWorksheet(wb, "conflicts")
@@ -602,71 +644,78 @@ write_curation_sheet <- function(rep, unused, path, kind = c("report", "curation
   addWorksheet(wb, "lists", visible = FALSE)
   writeData(wb, "lists", c("keep", "drop"), startCol = 1, colNames = FALSE)
 
-  # --- conflicts sheet: row 1 = block banner, row 2 = headers, data from row 3
+  # --- conflicts: row 1 = banner (whole group / per row), row 2 = headers
   n <- nrow(rep); rows <- seq_len(n) + 2
-  grp_cols <- which(startsWith(names(rep), "group"))
-  row_cols <- setdiff(seq_along(rep), grp_cols)
-  in_cols  <- match(c("decision", "comment"), names(rep))
-  col_grp <- "#BDD7EE"; col_row <- "#C6E0B4"; col_in <- "#FFD966"
-  writeData(wb, "conflicts", rep, startRow = 2, keepNA = FALSE)
-  writeData(wb, "conflicts", "WHOLE GROUP  (one sequence: same value on every row of the group)",
-            startRow = 1, startCol = min(grp_cols))
-  writeData(wb, "conflicts", "PER ROW  (one species in that sequence)  -  yellow = your input",
-            startRow = 1, startCol = min(row_cols))
-  mergeCells(wb, "conflicts", rows = 1, cols = grp_cols)
-  mergeCells(wb, "conflicts", rows = 1, cols = row_cols)
-  banner <- function(fill) createStyle(textDecoration = "bold", fgFill = fill, fontSize = 12,
-                                       border = "TopBottomLeftRight")
-  addStyle(wb, "conflicts", banner(col_grp), rows = 1, cols = grp_cols, gridExpand = TRUE)
-  addStyle(wb, "conflicts", banner(col_row), rows = 1, cols = row_cols, gridExpand = TRUE)
-  hdr <- function(fill) createStyle(textDecoration = "bold", fgFill = fill, border = "bottom",
-                                    wrapText = TRUE, valign = "top")
-  addStyle(wb, "conflicts", hdr(col_grp), rows = 2, cols = grp_cols)
-  addStyle(wb, "conflicts", hdr(col_row), rows = 2, cols = row_cols)
-  addStyle(wb, "conflicts", hdr(col_in), rows = 2, cols = in_cols)
-  # group columns: light blue on every row, so they read as one block
-  addStyle(wb, "conflicts", createStyle(fgFill = "#EAF1FB"), rows = rows, cols = grp_cols, gridExpand = TRUE)
-  # thick line above each new group
-  first <- rows[!duplicated(rep$group)]
-  addStyle(wb, "conflicts", createStyle(border = "top", borderStyle = "medium"),
-           rows = first, cols = seq_along(rep), gridExpand = TRUE, stack = TRUE)
-  addStyle(wb, "conflicts", createStyle(fgFill = "#FFF2CC"), rows = rows, cols = in_cols,
-           gridExpand = TRUE, stack = TRUE)
+  hdr <- createStyle(textDecoration = "bold", fgFill = "#D9D9D9", border = "bottom",
+                     wrapText = TRUE, valign = "top")
+  writeData(wb, "conflicts", rep, startRow = 2, headerStyle = hdr, keepNA = FALSE)
+  scope <- ifelse(names(rep) %in% GROUP_COLS, "group", "row")
+  runs <- rle(scope); ends <- cumsum(runs$lengths); starts <- ends - runs$lengths + 1
+  for (k in seq_along(starts)) {
+    cols <- starts[k]:ends[k]; g <- runs$values[k] == "group"
+    label <- if (g) { if (length(cols) > 2) "WHOLE GROUP (same on all its rows)" else "GROUP" }
+             else   { if (length(cols) > 2) "PER ROW (this species)" else "PER ROW" }
+    writeData(wb, "conflicts", label, startRow = 1, startCol = starts[k])
+    if (length(cols) > 1) mergeCells(wb, "conflicts", rows = 1, cols = cols)
+    addStyle(wb, "conflicts", createStyle(textDecoration = "bold", border = "TopBottomLeftRight",
+                                           fgFill = if (g) "#9DC3E6" else "#A9D08E"),
+             rows = 1, cols = cols, gridExpand = TRUE)
+  }
+  in_cols <- match(c("decision", "comment"), names(rep))
+  odd <- rows[rep$group %% 2 == 1]
+  if (length(odd) > 0) {
+    addStyle(wb, "conflicts", createStyle(fgFill = "#EAF1FB"), rows = odd,
+             cols = seq_along(rep), gridExpand = TRUE)
+  }
+  addStyle(wb, "conflicts", createStyle(fgFill = "#FFF2CC", border = "TopBottomLeftRight",
+                                         borderColour = "#BF9000"),
+           rows = rows, cols = in_cols, gridExpand = TRUE)
+  addStyle(wb, "conflicts", createStyle(fgFill = "#FFD966", textDecoration = "bold",
+                                         border = "bottom", wrapText = TRUE, valign = "top"),
+           rows = 2, cols = in_cols)
+  flag <- rows[startsWith(rep$role, "CHECK")]
+  if (length(flag) > 0) {
+    addStyle(wb, "conflicts", createStyle(fontColour = "#C00000", textDecoration = "bold"),
+             rows = flag, cols = match("role", names(rep)), stack = TRUE)
+  }
   if (n > 0) suppressWarnings({  # openxlsx 4.2.5 warns spuriously here
     dataValidation(wb, "conflicts", cols = in_cols[1], rows = rows, type = "list",
                    value = "'lists'!$A$1:$A$2")
   })
   freezePane(wb, "conflicts", firstActiveRow = 3, firstActiveCol = match("Species", names(rep)) + 1)
   addFilter(wb, "conflicts", rows = 2, cols = seq_along(rep))
-  widths <- c(group = 7, group_result = 30, group_why = 50, group_conflict_rank = 11,
-              decision = 10, comment = 22, Species = 32, n_seq = 7, role = 30,
+  widths <- c(group = 7, decision = 10, comment = 22, Species = 32, n_seq = 7, role = 34,
+              result = 30, why = 50, expert_comparison = 45, conflict_rank = 11,
               seq_ids = 22, sequence = 30)
-  widths[paste0("group_vs_", L)] <- 45
   widths[paste0("n_seq_", L)] <- 9
   setColWidths(wb, "conflicts", cols = seq_along(rep),
                widths = ifelse(names(rep) %in% names(widths), widths[names(rep)], 16))
 
-  # --- START_HERE sheet
-  head_txt <- if (kind == "report") c(
-    "THIS IS A REPORT. IT IS REWRITTEN AT EVERY RUN: DO NOT EDIT IT, YOUR CHANGES WOULD BE LOST.",
-    sprintf("It already contains everything you wrote in %s.", cur_name),
-    sprintf("To curate: close %s, save this file over it (same name, same folder as before), and edit that one.", cur_name),
-    "Do this also after a new Diat.barcode release, to get the new groups into your curation file.")
+  # --- START_HERE
+  head_txt <- if (kind == "curation") c(
+    sprintf("YOUR CURATION FILE (%s). Write your input in the yellow columns of sheet 'conflicts'.", cur_name),
+    "CLOSE THIS FILE BEFORE RUNNING THE SCRIPT. At every run the script reads your input and then rewrites",
+    "this file: it keeps 'decision' and 'comment', updates every other column, adds the groups of a new",
+    sprintf("release, and saves the previous version as %s. Other changes (extra columns,", prev_name),
+    "colours, notes outside 'comment') are not kept.")
   else c(
-    "THIS IS YOUR CURATION FILE. EDIT IT HERE; THE SCRIPT READS IT AT EVERY RUN.",
-    "The script never changes this file. After each run, the report in the output folder shows",
-    "the result of your input (and new groups after a new release); see step 5.")
+    sprintf("SNAPSHOT of the conflicts in %s. THE SCRIPT DOES NOT READ THIS FILE: edits here are lost.", db_version),
+    sprintf("Write your input in %s (next to the script). This file is for reading or sending to others.", cur_name))
   txt <- c(
     head_txt,
+    sprintf("Diat.barcode file: %s.  Expert file: %s.  Written: %s.", basename(dbfile),
+            if (has_expert) sprintf("%s (%s)", basename(EXPERT_FILE), L) else "none",
+            format(Sys.time(), "%Y-%m-%d %H:%M")),
     "",
     "WHAT THIS IS",
     "Each GROUP is one 263 bp sequence that occurs in records of several species. Each ROW is one",
     "of those species. The FASTA can only give one name per sequence, so each group is resolved.",
-    "The worst conflicts (different families, orders, ...) come first.",
+    "The worst conflicts (different families, orders, ...) come first. The banner above the column",
+    "names shows which columns describe the whole group and which ones the single row (species).",
     "",
     "WHAT TO DO",
-    "1. Go through the groups in sheet 'conflicts'. For each group read 'group_result' (the name that",
-    "   goes into the FASTA) and 'group_why' (how it was decided).",
+    "1. Go through the groups in sheet 'conflicts'. For each group read 'result' (the name that goes",
+    "   into the FASTA) and 'why' (how it was decided). Rows whose 'role' starts with CHECK need a look.",
     "2. If you agree: do nothing. Empty = keep the automatic / expert result.",
     "3. If you disagree: write in the yellow 'decision' column of the rows:",
     "     keep - this species is right. Only rows marked keep are used. One keep = that species;",
@@ -674,10 +723,10 @@ write_curation_sheet <- function(rep, unused, path, kind = c("report", "curation
     "     drop - this record is wrong for this sequence (e.g. misidentified). The remaining rows",
     "            are resolved automatically (rule 3 below; the expert choice is then not used).",
     "            Dropping every row leaves the sequence out of the FASTA.",
-    "   'comment' is free text for your notes; it is kept from run to run.",
-    sprintf("4. Save %s and run the script again.", cur_name),
-    "5. Check the new report (output folder): 'group_result', 'group_why' and 'role' show the effect",
-    "   of your input. Input that matches nothing any more is listed in sheet 'unused_input'.",
+    "   'comment' is free text for your notes.",
+    sprintf("4. Save and close %s, and run the script again.", cur_name),
+    "5. Look at the updated file: 'result', 'why' and 'role' show the effect of your input.",
+    "   Input that matches nothing any more is kept in sheet 'unused_input'.",
     "",
     "Do not change the 'Species' and 'sequence' columns: your input is matched by sequence + species,",
     "so it also works for later releases. Rows can be sorted and filtered freely.",
@@ -686,40 +735,63 @@ write_curation_sheet <- function(rep, unused, path, kind = c("report", "curation
     "  1. Your input in 'decision'.",
     if (has_expert) c(
       sprintf("  2. The expert choice of %s (EXPERT_FILE), if %s already had this sequence in several", L, L),
-      "     species (so the experts really chose) and the chosen name is still one of them.")
+      "     species and the chosen name is still one of them. Exception: if the records changed since",
+      sprintf("     %s and rule 3 now gives another single species, that species is suggested instead and", L),
+      "     both rows are flagged CHECK in 'role'.")
     else "  2. (no expert file was given)",
     "  3. Automatic: sp./cf./aff. records yield to a named species of the same genus; then the",
     "     species with the most records wins (CONFLICT_MODE 'top'; a tie gives the rank the tied",
     "     species share) or the rank all species share (CONFLICT_MODE 'lca').",
     "",
     "COLUMNS",
-    "Blue = whole group (same on every row of the group):",
-    "  group               - group number",
-    "  group_result        - name that goes into the FASTA, with its rank",
-    "  group_why           - which rule decided, in one sentence",
-    if (has_expert) c(
-      sprintf("  group_vs_%-10s - this sequence now vs in %s: 'same species and records',", L, L),
-      sprintf("                        'records changed: A 1->5', 'added since %s: ...', '%s had only ...',", L, L),
-      sprintf("                        'sequence not in %s'. Groups that changed are ones the experts did not see.", L)),
-    "  group_conflict_rank - highest rank at which the species disagree",
-    "Green = per row (this species only):",
+    "Per row (this species):",
     "  decision, comment   - your input (yellow)",
     "  Species, n_seq      - species name and its number of records with this sequence",
     if (has_expert) sprintf("  n_seq_%-13s - its number of records with this sequence in %s (0 = not there)", L, L),
-    "  role                - what happened to this row: kept / dropped by you,",
-    if (has_expert) sprintf("                        chosen / not chosen by experts (%s), not in %s (new),", L, L),
-    "                        yields to named congener, most / fewer records, ...",
-    "  lineage, seq_ids, sequence - lineage of this species, its record IDs, the shared sequence")
+    "  role                - what happened to this row (kept / dropped by you, most / fewer records,",
+    if (has_expert) sprintf("                        chosen / not chosen by experts (%s), not in %s (new), CHECK ...)", L, L)
+    else "                        yields to named congener, ...)",
+    "  lineage, seq_ids    - lineage of this species and its record IDs",
+    "Whole group (same on all rows of the group):",
+    "  group, result, why  - group number, name that goes into the FASTA, how it was decided",
+    if (has_expert) c(
+      sprintf("  expert_comparison   - this sequence now vs in %s: 'same species and records as in %s',", L, L),
+      sprintf("                        'records changed: A 1->5', 'added since %s: ...', '%s also had: ...',", L, L),
+      sprintf("                        '%s had only ...', 'sequence not in %s'", L, L)),
+    "  conflict_rank       - highest rank at which the species disagree",
+    "  sequence            - the shared 263 bp sequence")
   writeData(wb, "START_HERE", txt, colNames = FALSE)
   setColWidths(wb, "START_HERE", cols = 1, widths = 120)
   addStyle(wb, "START_HERE", createStyle(textDecoration = "bold", fontSize = 12,
-                                         fontColour = if (kind == "report") "#C00000" else "#375623"),
-           rows = seq_along(head_txt)[1:2], cols = 1)
+                                         fontColour = if (kind == "curation") "#375623" else "#C00000"),
+           rows = seq_along(head_txt), cols = 1)
   addStyle(wb, "START_HERE", createStyle(textDecoration = "bold"),
            rows = which(txt %in% c("WHAT THIS IS", "WHAT TO DO", "COLUMNS",
                                    "HOW A GROUP IS DECIDED (first rule that applies)")), cols = 1)
-  if (nrow(unused) > 0) writeData(wb, "unused_input", unused, headerStyle = hdr("#D9D9D9"))
+  if (nrow(unused) > 0) writeData(wb, "unused_input", unused, headerStyle = hdr)
   saveWorkbook(wb, path, overwrite = TRUE)
+}
+
+# Update CURATION_FILE in place (after a backup), unless it is open.
+update_curation_file <- function(rep, unused) {
+  f <- CURATION_FILE
+  locks <- file.path(dirname(f), c(paste0(".~lock.", basename(f), "#"), paste0("~$", basename(f))))
+  if (any(file.exists(locks))) {
+    note("CURATION_FILE ", f, " is open in a spreadsheet program, so it was NOT updated",
+         " (your input in it was used). Close it and run the script again to update it.")
+    return(invisible(FALSE))
+  }
+  existed <- file.exists(f)
+  if (existed) {
+    file.copy(f, file.path(dirname(f), paste0(tools::file_path_sans_ext(basename(f)), "_previous.xlsx")),
+              overwrite = TRUE)
+  }
+  ok <- tryCatch({ write_curation_sheet(rep, unused, f, "curation"); TRUE },
+                 error = function(e) { note("Could not write CURATION_FILE ", f, ": ", conditionMessage(e)); FALSE })
+  if (ok) note(if (existed) "Updated" else "Created", " the curation file ", f,
+               if (existed) " (previous version saved as *_previous.xlsx)." else
+                 ": write keep/drop in its yellow column where needed and run the script again.")
+  invisible(ok)
 }
 
 # Header "Rank1;Rank2;...;Species;" (truncated at the first NA)
@@ -779,7 +851,7 @@ add_report("duplicate_sequence_ids", dup_ids,
            "Sequence IDs that occur more than once among rbcL records; each copy is used as a separate record.")
 if (nrow(dup_ids) > 0) {
   note(n_distinct(dup_ids$seq_id), " Sequence ID(s) occur more than once among rbcL records",
-       " (report_issues.xlsx: duplicate_sequence_ids): ", paste(unique(dup_ids$seq_id), collapse = ", "))
+       " (report_issues_*.xlsx: duplicate_sequence_ids): ", paste(unique(dup_ids$seq_id), collapse = ", "))
 }
 
 region_lc <- tolower(seq_info$`Amplified region`)
@@ -885,7 +957,7 @@ add_report("genus_retention", genus_retention,
 
 if (length(species_dropped) > 0) {
   note(length(species_dropped), " species and ", length(genus_dropped),
-       " genera lost entirely in sequence filtering (report_issues.xlsx: dropped_species,",
+       " genera lost entirely in sequence filtering (report_issues_*.xlsx: dropped_species,",
        " genus_retention). Genera lost: ",
        paste(sort(genus_dropped), collapse = ", "))
 }
@@ -946,7 +1018,7 @@ add_report("linking_issues", rep_df,
 if (nrow(rep_df) > 0) {
   note(sum(!lineages$complete), " species with incomplete lineage (left out of the taxonomy",
        " FASTA); ", n_distinct(lineage_problems$problem),
-       " distinct problem(s) while walking the backbone (report_issues.xlsx: linking_issues): ",
+       " distinct problem(s) while walking the backbone (report_issues_*.xlsx: linking_issues): ",
        paste(head(unique(lineage_problems$problem), 5), collapse = "; "))
 }
 
@@ -959,7 +1031,7 @@ add_report("genus_name_mismatch", genus_mismatch,
            "Species whose first word differs from their genus in the backbone.")
 if (nrow(genus_mismatch) > 0) {
   note(nrow(genus_mismatch), " species name(s) whose genus differs from the backbone",
-       " (report_issues.xlsx: genus_name_mismatch): ",
+       " (report_issues_*.xlsx: genus_name_mismatch): ",
        paste0(head(genus_mismatch$Species, 10), " [", head(genus_mismatch$Genus_in_backbone, 10), "]",
               collapse = "; "))
 }
@@ -971,7 +1043,7 @@ near_dup <- tibble(Species = unique(seqs_ok$Species)) %>%
 add_report("near_duplicate_names", near_dup,
            "Species names that differ only by case, spaces, '_' or '.' (probably the same taxon).")
 if (nrow(near_dup) > 0) {
-  note("Possibly duplicated species names (report_issues.xlsx: near_duplicate_names): ",
+  note("Possibly duplicated species names (report_issues_*.xlsx: near_duplicate_names): ",
        paste(near_dup$Species, collapse = " | "))
 }
 
@@ -1059,42 +1131,36 @@ if (length(amb_seqs) > 0) {
   conflict_report <- map_dfr(grp_order, function(g) {
     d <- amb_split[[g]]; r <- res[[g]]
     tibble(group = match(g, grp_order),
-           group_result = r$result, group_why = r$why,
-           group_vs = d$expert_comparison,
-           group_conflict_rank = lca_rank[[g]],
            decision = d$decision, comment = d$comment,
            Species = d$Species, n_seq = d$n_seq, n_seq_exp = d$n_seq_exp,
-           role = r$role) %>%
+           role = r$role, result = r$result, why = r$why,
+           expert_comparison = d$expert_comparison,
+           conflict_rank = lca_rank[[g]]) %>%
       bind_cols(d[, rev(RANKS[-length(RANKS)])]) %>%
       mutate(seq_ids = d$seq_ids, sequence = d$seq_trim) %>%
       arrange(desc(n_seq))
   })
   if (nrow(expert) == 0) {
-    conflict_report$group_vs <- NULL; conflict_report$n_seq_exp <- NULL
+    conflict_report$expert_comparison <- NULL; conflict_report$n_seq_exp <- NULL
   } else {
-    names(conflict_report)[names(conflict_report) == "group_vs"] <- paste0("group_vs_", expert_label)
     names(conflict_report)[names(conflict_report) == "n_seq_exp"] <- paste0("n_seq_", expert_label)
   }
 
   unused_input <- curation %>%
     filter(!is.na(decision) | !is.na(comment)) %>%
     anti_join(amb, by = c("seq_trim", "Species")) %>%
-    dplyr::rename(sequence = seq_trim)
+    select(sequence = seq_trim, Species, decision, comment)
   if (nrow(unused_input) > 0) {
     note(nrow(unused_input), " row(s) of curation input match no current conflict",
-         " (sheet 'unused_input' of the conflict report).")
+         " (kept in sheet 'unused_input' of the curation file).")
   }
 
-  f_rep <- out("report_sequence_species_conflicts.xlsx")
-  write_curation_sheet(conflict_report, unused_input, f_rep, "report")
-  if (!is.null(CURATION_FILE) && !file.exists(CURATION_FILE)) {
-    write_curation_sheet(conflict_report, unused_input, CURATION_FILE, "curation")
-    note("Created the curation sheet ", CURATION_FILE,
-         ": write keep/drop in the yellow column where needed and run the script again.")
-  }
+  f_rep <- out(paste0("report_sequence_species_conflicts_", db_version, ".xlsx"))
+  write_curation_sheet(conflict_report, unused_input, f_rep, "snapshot")
+  if (!is.null(CURATION_FILE)) update_curation_file(conflict_report, unused_input)
 
   deep <- shared %>% filter(coalesce(match(lca_rank, RANKS), 0L) < match("Family", RANKS))
-  note(length(amb_seqs), " sequences are shared by >1 species (report_sequence_species_conflicts.xlsx); ",
+  note(length(amb_seqs), " sequences are shared by >1 species (see the curation file); ",
        nrow(deep), " of them across families or higher ranks (likely misidentified records): ",
        paste(head(deep$Species_all, 10), collapse = " || "))
   ec <- table(factor(map_chr(amb_split, ~ .x$exp_cat[1]),
@@ -1104,7 +1170,8 @@ if (length(amb_seqs) > 0) {
          " and records, ", ec[["counts"]], " with the same species but other record counts, ",
          ec[["changed"]], " with species added or gone, ", ec[["single"]], " with only one species in ",
          expert_label, ", ", ec[["absent"]], " not in it; expert choice used for ",
-         sum(shared$source == "experts"), ".")
+         sum(shared$source == "experts"), ", overruled by changed record counts for ",
+         sum(shared$source == "experts overruled"), " (flagged CHECK).")
   }
   note("Shared sequences resolved by: ", paste(names(table(shared$source)), table(shared$source),
                                                sep = " = ", collapse = ", "), ".")
@@ -1124,7 +1191,7 @@ add_report("taxa_several_parents", tree_issues,
            "Taxa that end up with more than one parent lineage in the FASTA.")
 if (nrow(tree_issues) > 0) {
   note(n_distinct(tree_issues$taxon), " taxa have more than one parent lineage",
-       " (report_issues.xlsx: taxa_several_parents).")
+       " (report_issues_*.xlsx: taxa_several_parents).")
 }
 
 stopifnot(!anyDuplicated(final$seq_trim),
@@ -1154,7 +1221,7 @@ correspondence <- seqs_ok %>%
   arrange(ref_id, species_original, seq_id) %>%
   select(seq_id, ref_id, species_original, assigned_name, assigned_rank, in_fasta,
          resolution, all_of(RANKS), region, sequence = seq_trim)
-f_corr <- out(paste0("correspondence_", db_stem, ".csv"))
+f_corr <- out(paste0("correspondence_", db_version, ".csv"))
 write.csv2(correspondence, f_corr, row.names = FALSE, na = "")
 
 
@@ -1177,7 +1244,7 @@ if (RUN_DADA2_CHECK && requireNamespace("dada2", quietly = TRUE)) {
 
 # SUMMARY #####################################################################
 
-write_reports(out("report_issues.xlsx"))
+write_reports(out(paste0("report_issues_", db_version, ".xlsx")))
 
 writeLines(c(paste("Database:", basename(dbfile)),
              paste("Run:", format(Sys.time())),
@@ -1194,5 +1261,5 @@ writeLines(c(paste("Database:", basename(dbfile)),
                      if (nrow(expert) == 0) "none" else EXPERT_FILE),
              sprintf("Taxonomy FASTA records: %d", nrow(final)),
              "", "Notes:", paste("-", issues)),
-           out("README_run_summary.txt"))
-message("\nDone. See ", out("README_run_summary.txt"))
+           out(paste0("README_run_summary_", db_version, ".txt")))
+message("\nDone. See ", out(paste0("README_run_summary_", db_version, ".txt")))

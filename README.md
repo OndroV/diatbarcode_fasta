@@ -38,12 +38,12 @@ BiocManager::install(c("Biostrings", "dada2"))
 4. The result can be used in DADA2 pipeline, e.g.:
 
 ```r
-taxa <- assignTaxonomy(seqtab, "out/<db>_tax_assign_dada2.fa",
+taxa <- assignTaxonomy(seqtab, "diatbarcode_dada2_v16.3/<db>_tax_assign_dada2.fa",
   taxLevels = c("Kingdom", "Subkingdom", "Phylum", "Class",
                 "Order", "Family", "Genus", "Species"))
 ```
 
-The exact `taxLevels` for your run are written to `README_run_summary.txt`.
+The exact `taxLevels` for your run are written to `README_run_summary_<release>.txt`.
 They depend on the taxonomic backbone you chose.
 
 ## What the script does
@@ -73,6 +73,7 @@ case) are handled and logged. Future releases may need adjustments.
 |---|---|---|
 | `BACKBONE` | `"auto"` | `"Kociolek"` (default when the sheet exists, v16.3+) or `"RCM"` (layout of the official v15.2 FASTA) |
 | `DROP_IUPAC` | `TRUE` | Drop records with ambiguous bases. The official v15.2 FASTA kept them. |
+| `outdir` | `NULL` | Output folder; `NULL` = `diatbarcode_dada2_<release>`, e.g. `diatbarcode_dada2_v16.3` (the release is read from the xlsx file name) |
 | `BOUNDS_OVERRIDE` | `NULL` | Set the fragment's alignment columns by hand, e.g. `c(start = 871, end = 1133)` |
 | `COMPRESS_FASTA` | `FALSE` | Write `.fa.gz` |
 | `RUN_DADA2_CHECK` | `TRUE` | Assign a sample of reference sequences back to check the file |
@@ -83,15 +84,20 @@ case) are handled and logged. Future releases may need adjustments.
 
 ## Outputs
 
+All outputs go to a folder named after the release, e.g.
+`diatbarcode_dada2_v16.3/`, and carry the release in their names, so runs on
+different releases do not overwrite each other.
+
 | File | Use |
 |---|---|
 | `<db>_tax_assign_dada2.fa` | Reference for `assignTaxonomy()` (the only FASTA output) |
-| `README_run_summary.txt` | Counts, `taxLevels`, settings, and every fix or warning from the run |
-| `report_sequence_species_conflicts.xlsx` | Sequences shared by more than one species: your input, the result and why, comparison with the expert file, Sequence IDs and lineages. Doubles as the curation sheet |
-| `correspondence_<db>.csv` | One row per record: Sequence ID, reference ID, original name, assigned name and rank, how it was resolved, lineage, sequence (like `v9_correspondence.csv`) |
-| `report_issues.xlsx` | All other reports, one sheet each, with an `overview` sheet (rows per report, what it shows): removed records and why, species and genera lost in the filters, taxonomy linking problems, genus/name mismatches, near-duplicate names, duplicated Sequence IDs, taxa with several parents, fragment boundaries |
+| `README_run_summary_<release>.txt` | Counts, `taxLevels`, settings, and every fix or warning from the run |
+| `report_sequence_species_conflicts_<release>.xlsx` | Snapshot of the conflicts of this release, same layout as the curation file. For reading or sending to others; the script does not read it |
+| `correspondence_<release>.csv` | One row per record: Sequence ID, reference ID, original name, assigned name and rank, how it was resolved, lineage, sequence (like `v9_correspondence.csv`); `;` as separator |
+| `report_issues_<release>.xlsx` | All other reports, one sheet each, with an `overview` sheet (rows per report, what it shows): removed records and why, species and genera lost in the filters, taxonomy linking problems, genus/name mismatches, near-duplicate names, duplicated Sequence IDs, taxa with several parents, fragment boundaries |
 
-The correspondence CSV uses `;` as the separator (`write.csv2`).
+Next to the script, the script also keeps your curation file
+(`curation_conflicts.xlsx`, see below).
 
 ## Shared sequences and curation
 
@@ -105,10 +111,20 @@ Each of them is resolved by the **first rule that applies**:
    the [INRAE page](https://carrtel-collection.hub.inrae.fr/barcoding-databases/diat.barcode/pipelines-for-metabarcoding).
    A file of another release works the same way if it has the columns
    `sequence`, `species_compromise` and `species_v<release>` (the original
-   names); that release (`v9`) labels it in the reports. A choice is used only if that release already had the
-   sequence in several species (so the experts really chose) and the chosen
-   name is still one of the species. Where that release had only one
-   species, its `species_compromise` was not a decision, so it is not used.
+   names); that release (`v9`) labels it in the reports. A choice is used
+   only if that release already had the sequence in several species (so the
+   experts really chose) and the chosen name is still one of the species.
+   Where that release had only one species, its `species_compromise` was not
+   a decision, so it is not used.
+
+   **Exception:** if the record counts changed since that release and the
+   automatic rule (3) now gives a different single species, that species is
+   suggested instead, and both rows are flagged `CHECK` in `role`. Example:
+   v9 experts chose *Gomphoneis minuta* (6 records then); in v16.3 it has 1
+   record and the new *Gomphadelpha kociolekii* has 10, so *G. kociolekii* is
+   suggested. Mark one of them `keep` to confirm. If nothing changed, the
+   expert choice stays even where it is not the species with the most
+   records (21 groups in v16.3).
 3. **Automatic**: records whose epithet is `sp.`, `cf.`, `aff.` (or missing)
    yield to a named species of the same genus (`UNNAMED_YIELD`; the genus is
    the one in the backbone). Then `CONFLICT_MODE` decides among the rest:
@@ -120,12 +136,13 @@ Each of them is resolved by the **first rule that applies**:
 The sheet says for each group, in one sentence (`why`), which rule decided
 and how.
 
-In v16.3, with the defaults and the v9 file, the expert choice decides 113
-shared sequences and the automatic rule 110; 187 of the 223 resolve to
-species. Compared with v9,
-103 shared sequences have exactly the same species as in v9, 89 changed
-(species added or gone since), and 31 were not in v9. The changed and new
-ones are those the experts have not seen.
+In v16.3, with the defaults and the v9 file, the expert choice decides 100
+shared sequences, 13 are suggested against it because the records changed
+(flagged `CHECK`), and the automatic rule decides 110; 187 of the 223 resolve
+to species. Compared with v9: 72 shared sequences have the same species and
+records, 29 the same species but other record counts, 21 have species added
+or gone, 70 had only one species in v9, and 31 are not in v9. All but the
+first 72 are groups the experts have not seen in their current form.
 
 The official files were curated by hand. In v9, each of the 120 shared
 sequences was given one of its member species, 84 of them the one with the
@@ -133,16 +150,20 @@ most records. On v15.2, `"top"` with `UNNAMED_YIELD = TRUE` (no expert file)
 reproduces 2,334 of the 2,426 official headers, against 2,280 for `"lca"`
 (2,223 for `"lca"` without `UNNAMED_YIELD`).
 
-### Curation sheet
+### Curation file
 
-There are two xlsx files, and only one of them is yours to edit:
+Your input goes into **one file, `curation_conflicts.xlsx`** (`CURATION_FILE`,
+next to the script). The script reads it at every run and then rewrites it:
+it keeps your `decision` and `comment`, updates every other column, adds the
+groups of a new release, and first saves the previous version as
+`curation_conflicts_previous.xlsx`. If the file is open in a spreadsheet
+program, the script uses your input but does not rewrite the file, and says
+so. Close the file before running the script.
 
-| File | What it is | Edit it? |
-|---|---|---|
-| `curation_conflicts.xlsx` (`CURATION_FILE`, next to the script) | **Your working copy.** The script reads it at every run and never changes it. | **Yes** |
-| `diatbarcode_dada2_out/report_sequence_species_conflicts.xlsx` | **Report**, rewritten at every run. It shows the result of your input and, after a new release, the new groups. | **No** (changes would be lost) |
-
-You never edit the Diat.barcode xlsx either.
+The script never writes to the Diat.barcode xlsx (`dbfile`), and you do not
+need to edit it either. The snapshot
+`report_sequence_species_conflicts_<release>.xlsx` in the output folder has
+the same layout but is not read by the script; edits there are lost.
 
 **Workflow**
 
@@ -150,8 +171,9 @@ You never edit the Diat.barcode xlsx either.
 2. Open it and read the `START_HERE` sheet. Then go through the groups in the
    `conflicts` sheet. Each group is one shared sequence; the worst conflicts
    (different families, orders, ...) come first.
-   - For each group, read `group_result` (the name that goes into the FASTA)
-     and `group_why` (how it was decided).
+   - For each group, read `result` (the name that goes into the FASTA) and
+     `why` (how it was decided). Rows whose `role` starts with `CHECK` need a
+     look.
    - If you agree, do nothing.
    - If you disagree, write in the **yellow `decision` column**:
      - `keep`: this species is right. Only rows marked `keep` are used. One
@@ -161,31 +183,30 @@ You never edit the Diat.barcode xlsx either.
        The remaining rows are resolved by the automatic rule; the expert
        choice is then not used. Dropping every row leaves the sequence out of
        the FASTA.
-   - `comment` is free text for your notes.
-3. Save, and run the script again.
-4. Check the new report: `group_result`, `group_why` and `role` show the
-   effect of your input. Input that matches nothing any more is listed in its
-   `unused_input` sheet.
-5. After a new Diat.barcode release, run the script with the new xlsx; the
-   report then contains your input plus the new groups. Save the report over
-   your `curation_conflicts.xlsx` and continue there.
+   - `comment` is free text for your notes. Only `decision` and `comment`
+     are kept from run to run.
+3. Save and close the file, and run the script again.
+4. Open the updated file: `result`, `why` and `role` show the effect of your
+   input. Input that no longer matches anything (e.g. a record corrected in a
+   new release) is kept in its `unused_input` sheet, and is used again if
+   the match comes back.
+5. For a new Diat.barcode release, set `dbfile` to the new xlsx and run the
+   script; the same curation file then gets the new groups.
 
-**Columns.** A banner row and the header colours separate two blocks:
+**Columns.** A banner row above the column names says which columns describe
+the **whole group** (same value on all its rows) and which ones the **single
+row** (one species):
 
-- **Blue, whole group** (same value on every row of a group): `group`,
-  `group_result`, `group_why`, `group_vs_v9`, `group_conflict_rank`.
-  With the v9 file, `group_vs_v9` compares the sequence now with v9:
-  `same species and records as in v9`, `same species as in v9; records
-  changed: A 1->5`, `added since v9: …`, `v9 also had: …`, `v9 had only …
-  (no expert decision)`, `sequence not in v9`. Groups that changed are the
-  ones the experts did not see, or whose record counts may now speak for
-  another species.
-- **Green, per row** (one species): `decision` and `comment` (yellow, your
-  input), `Species`, `n_seq` (its records with this sequence), `n_seq_v9`
-  (the same in v9; 0 = not there), `role` (what happened to this row, e.g.
-  `chosen by experts (v9)`, `not chosen by experts (v9)`, `not in v9 (new;
-  experts did not see it)`, `most records`, `yields to named congener`,
-  `kept by you`), then lineage, record IDs and the sequence.
+- Whole group: `group`, `result`, `why`, `expert_comparison` (this sequence
+  now vs in the expert file, e.g. `same species and records as in v9`,
+  `records changed: A 1->5`, `added since v9: …`, `v9 also had: …`,
+  `v9 had only …`, `sequence not in v9`), `conflict_rank`, `sequence`.
+- Per row: `decision` and `comment` (yellow, your input), `Species`, `n_seq`
+  (its records with this sequence), `n_seq_v9` (the same in v9; 0 = not
+  there), `role` (what happened to this row, e.g. `chosen by experts (v9)`,
+  `not chosen by experts (v9)`, `not in v9 (new; experts did not see it)`,
+  `CHECK: suggested ...`, `most records`, `yields to named congener`,
+  `kept by you`), lineage, `seq_ids`.
 
 Your input is matched by **sequence + species name**, not by row or group
 number, so it carries over to later releases. Rows can be sorted and

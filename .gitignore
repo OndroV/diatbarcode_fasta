@@ -19,3 +19,6 @@ diatbarcode_dada2_out/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Output folders of the script
+diatbarcode_dada2_*/
