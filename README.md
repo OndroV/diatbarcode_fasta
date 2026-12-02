@@ -152,24 +152,20 @@ reproduces 2,334 of the 2,426 official headers, against 2,280 for `"lca"`
 
 **Workflow**
 
-1. Open the `CURATION_FILE`, `curation_conflicts.xlsx` by default. 
-   If not provided by user, the script creates the file. Sheets `START_HERE` and `columns` provide details.
+1. Open the CURATION_FILE (named `curation_conflicts.xlsx` by default). 
+   If not provided by user, the script creates this file. Sheets `START_HERE` and `columns` provide more info.
 2. Resolve the taxonomic `conflicts` sheet: 
    - For each group, read the columns `result` (the name that goes into the FASTA),
-     `why` (how it was decided). You can filter by `review` status.
-   - If you agree, do nothing.
-   - If you disagree, write in the **yellow `decision` column**:
-     - `keep`: this species is right. Only rows marked `keep` are used. One
-       `keep` gives that species; several give the lowest rank they share
-       (two *Navicula* species give *Navicula*).
-     - `drop`: this record is wrong for this sequence (e.g. misidentified).
-       The remaining rows are resolved by the automatic rule; the expert
-       choice is then not used. Dropping every row leaves the sequence out of
-       the FASTA.
-   - `comment` is free text for your notes. Only `decision` and `comment`
+     `why` (how it was decided). You can filter them by `review` status.
+   - If you agree with `result`, do nothing.
+   - If you disagree, go to the **yellow `decision` column** and add label(s) for specific rows:
+     - `keep`: script will select this species for fasta header
+     - `drop`: script will disregard this row and select from the remaining rows by the automatic rule.
+     - Note: **Drop**ping every row leaves the sequence out of the FASTA. **Keep**ing multiple rows triggers the `"lca"` approach among them.
+   - `comment` is free text for your notes. Values in `decision` and `comment`
      are kept from run to run.
-3. Save and close the file, and run the script again.
-4. Open the updated file: `result`, `why` and `role` show the effect of your
+3. Save and close the CURATION_FILE, and run the script again.
+4. Open the updated CURATION_FILE: `result`, `why` and `role` show the effect of your
    input. Input that no longer matches anything (e.g. a record corrected in a
    new release) is kept in its `unused_input` sheet, and is used again if
    the match comes back.
