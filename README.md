@@ -104,7 +104,7 @@ Next to the script, the script also keeps your curation file
 In v16.3, 223 of the 2,641 unique sequences belong to more than one species.
 Each of them is resolved by the **first rule that applies**:
 
-1. **Your input** in the curation sheet (below).
+1. **The curation file** (below): `keep` / `drop` in its `decision` column.
 2. **The expert choice of an earlier release** (`EXPERT_FILE`). For v9, the
    Diat.barcode team chose by hand one species for each shared sequence and
    published it as `v9_correspondence.csv` (column `species_compromise`) on
@@ -152,13 +152,22 @@ reproduces 2,334 of the 2,426 official headers, against 2,280 for `"lca"`
 
 ### Curation file
 
-Your input goes into **one file, `curation_conflicts.xlsx`** (`CURATION_FILE`,
-next to the script). The script reads it at every run and then rewrites it:
-it keeps your `decision` and `comment`, updates every other column, adds the
-groups of a new release, and first saves the previous version as
-`curation_conflicts_previous.xlsx`. If the file is open in a spreadsheet
-program, the script uses your input but does not rewrite the file, and says
-so. Close the file before running the script.
+Curation input goes into **one file, `curation_conflicts.xlsx`**
+(`CURATION_FILE`, next to the script):
+
+- **Only `decision` and `comment` can be edited.** The rest of the
+  `conflicts` sheet is locked (sheet protection without password; it can be
+  lifted under Review > Unprotect sheet, but should not be needed). Filtering
+  works; sorting does not, because the sheet is locked.
+- **The script rewrites the file only when something changed** (input,
+  release, expert file, settings that change the results). It keeps
+  `decision` and `comment`, updates every other column and adds the groups
+  of a new release. The old version is first copied to
+  `curation_backups/curation_conflicts_<date>_<time>.xlsx`, so every
+  earlier state can be recovered.
+- If the file is open in a spreadsheet program, the script uses its input
+  but does not rewrite it, and says so. Close the file before running the
+  script.
 
 The script never writes to the Diat.barcode xlsx (`dbfile`), and you do not
 need to edit it either. The snapshot
@@ -205,11 +214,11 @@ row** (one species):
   there), `role` (what happened to this row, e.g. `chosen by experts (v9)`,
   `not chosen by experts (v9)`, `not in v9 (new; experts did not see it)`,
   `most records now (10); experts (v9) chose …`, `most records`, `yields to named congener`,
-  `kept by you`), lineage, `seq_ids`.
+  `kept (curation file)`), lineage, `seq_ids`. The `columns` sheet of the
+  file lists every column with all its possible values.
 
-Your input is matched by **sequence + species name**, not by row or group
-number, so it carries over to later releases. Rows can be sorted and
-filtered freely; do not change `Species` and `sequence`.
+Input is matched by **sequence + species name**, not by row or group
+number, so it carries over to later releases.
 
 ## Self-check
 
