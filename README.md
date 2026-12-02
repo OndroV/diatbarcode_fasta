@@ -60,8 +60,7 @@ They depend on the taxonomic backbone you chose.
    conflict is resolved by your input, an expert choice from an earlier release, or an automatic
    rule (see [Shared sequences and curation](#shared-sequences-and-curation)).
    DADA2 reports the ranks below the resolved one as `NA`.
-6. Writes the FASTA file, a correspondence table (every record, its original
-   and assigned name) and the reports.
+6. Writes the FASTA file and the reports, and updates the curation file.
 
 Known quirks of specific releases (for example the new `rbcL` region label
 in v16.1+, or species names that differ from the taxonomy sheets only by
