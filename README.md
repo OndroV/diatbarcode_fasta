@@ -150,36 +150,13 @@ reproduces 2,334 of the 2,426 official headers, against 2,280 for `"lca"`
 
 ### Curation file
 
-Curation input goes into **one file, `curation_conflicts.xlsx`**
-(`CURATION_FILE`, next to the script):
-
-- **Only `decision` and `comment` can be edited.** The rest of the
-  `conflicts` sheet is locked (sheet protection without password; it can be
-  lifted under Review > Unprotect sheet, but should not be needed). Filtering
-  works; sorting does not, because the sheet is locked.
-- **The script rewrites the file only when something changed** (input,
-  release, expert file, settings that change the results). It keeps
-  `decision` and `comment`, updates every other column and adds the groups
-  of a new release. The old version is first copied to
-  `curation_backups/curation_conflicts_<date>_<time>.xlsx`, so every
-  earlier state can be recovered.
-- If the file is open in a spreadsheet program, the script uses its input
-  but does not rewrite it, and says so. Close the file before running the
-  script.
-
-The script never writes to the Diat.barcode xlsx (`dbfile`), and you do not
-need to edit it either. The snapshot
-`report_sequence_species_conflicts_<release>.xlsx` in the output folder has
-the same layout but is not read by the script; edits there are lost.
-
 **Workflow**
 
-1. Run the script. On the first run it creates `curation_conflicts.xlsx`.
-2. Open it and read the `START_HERE` sheet. Then go through the groups in the
-   `conflicts` sheet. Each group is one shared sequence; the worst conflicts
-   (different families, orders, ...) come first.
-   - For each group, read `result` (the name that goes into the FASTA) and
-     `why` (how it was decided).
+1. Open the `CURATION_FILE`, `curation_conflicts.xlsx` by default. 
+   If not provided by user, the script creates the file. Sheets `START_HERE` and `columns` provide details.
+2. Resolve the taxonomic `conflicts` sheet: 
+   - For each group, read the columns `result` (the name that goes into the FASTA),
+     `why` (how it was decided). You can filter by `review` status.
    - If you agree, do nothing.
    - If you disagree, write in the **yellow `decision` column**:
      - `keep`: this species is right. Only rows marked `keep` are used. One
@@ -210,43 +187,35 @@ If a decided group gains species or its record counts change, the affected
 rows say so in `role` (`new since the decision (v15.2)`, `records changed
 since the decision (1 -> 2)`) and `why` lists them. To confirm the group as
 it is now, change a decision or write a comment in it (e.g. `checked
-v16.3`); the current counts then become the new reference.
-
+v16.3`); the current counts then become the new reference. 
 The whole-group column **`review`** (next to `group`) sums this up for the
-curator of a new release; filter on it first:
-
-| `review` | Meaning |
-|---|---|
-| `new in v16.3` | The group is new in the curation file |
-| `species added in v16.3` | An undecided group gained species |
-| `species added after the decision (v15.2): review` | A decided group gained species the decision did not consider: look at it even though it has a decision |
-| `records changed after the decision (v15.2): review` | In a decided group, record counts changed (see `n_seq_at_decision`) |
-| `decided (v15.2)` | Decided in that release, nothing changed since |
-| `unchanged since v15.2` | Undecided, no change since that release |
-
-**Columns.** A banner row above the column names says which columns describe
-the **whole group** (same value on all its rows) and which ones the **single
-row** (one species):
-
-- Whole group: `group`, `review` (see above), `result` (bold), `why`, `expert_comparison` (this sequence
-  now vs in the expert file, e.g. `same species and records as in v9`,
-  `records changed: A 1->5`, `added since v9: …`, `v9 also had: …`,
-  `v9 had only …`, `sequence not in v9`), `conflict_rank`, `sequence`.
-- Per row: `decision` and `comment` (yellow, your input), `decided_in`,
-  `Species`, `n_seq`
-  (its records with this sequence), `n_seq_v9` (the same in v9; 0 = not
-  there), `first_seen`, `n_seq_at_decision`, `role` (what happened to this row, e.g. `chosen by experts (v9)`,
-  `not chosen by experts (v9)`, `not in v9 (new; experts did not see it)`,
-  `most records now (10); experts (v9) chose …`, `most records`, `yields to named congener`,
-  `kept (curation file)`), lineage, `seq_ids`. The `columns` sheet of the
-  file lists every column with all its possible values.
+curator of a new release.
 
 Input is matched by **sequence + species name**, not by row or group
 number, so it carries over to later releases.
 
+- **Only `decision` and `comment` can be edited.** The rest of the
+  `conflicts` sheet is locked (sheet protection without password; it can be
+  lifted under Review > Unprotect sheet, but should not be needed). Filtering
+  works; sorting does not, because the sheet is locked.
+- **The script rewrites the file only when something changed** (input,
+  release, expert file, settings that change the results). It keeps
+  `decision` and `comment`, updates every other column and adds the groups
+  of a new release. The old version is first copied to
+  `curation_backups/curation_conflicts_<date>_<time>.xlsx`, so every
+  earlier state can be recovered.
+- If the file is open in a spreadsheet program, the script uses its input
+  but does not rewrite it, and says so. Close the file before running the
+  script.
+
+The script never writes to the Diat.barcode xlsx (`dbfile`), and you do not
+need to edit it either. The snapshot
+`report_sequence_species_conflicts_<release>.xlsx` in the output folder has
+the same layout but is not read by the script; edits there are lost.
+
 ## Self-check
 
-On the v15.2 xlsx, with `BACKBONE = "RCM"`, `DROP_IUPAC = FALSE`,
+Basic AI-designed check says that on the v15.2 xlsx, with `BACKBONE = "RCM"`, `DROP_IUPAC = FALSE`,
 `CONFLICT_MODE = "lca"`, `UNNAMED_YIELD = FALSE` and no expert file, the
 script yields **the same 2,426 unique sequences** as the official
 `diat_barcode_v15_2_tax_assign_dada2.fa`. For how the headers compare, see
