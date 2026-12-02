@@ -161,7 +161,7 @@ reproduces 2,334 of the 2,426 official headers, against 2,280 for `"lca"`
    - If you disagree, go to the **yellow `decision` column** and add label(s) for specific rows:
      - `keep`: script will select this species for fasta header
      - `drop`: script will disregard this row and select from the remaining rows by the automatic rule.
-     - Note: **Drop**ping every row leaves the sequence out of the FASTA. **Keep**ing multiple rows triggers the `"lca"` approach among them.
+     - **Drop**ping every row removes the sequence out of the FASTA. **Keep**ing multiple rows triggers the `"lca"` approach among them.
    - `comment` is free text for your notes. Values in `decision` and `comment`
      are kept from run to run.
 3. Save and close the CURATION_FILE, and run the script again.
