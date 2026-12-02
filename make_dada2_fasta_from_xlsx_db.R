@@ -663,7 +663,29 @@ read_curation <- function(path) {
 # Write the conflict workbook. kind = "curation" (CURATION_FILE, the
 # curator's working copy, read by the script) or "snapshot" (copy in the
 # output folder, not read by the script).
-GROUP_COLS <- c("group", "result", "why", "expert_comparison", "conflict_rank", "sequence")
+GROUP_COLS <- c("group", "review", "result", "why", "expert_comparison", "conflict_rank", "sequence")
+
+# Where a group stands for the curator, from first_seen / decision / decided_in
+latest_rel <- function(x) {
+  x <- unique(na.omit(x))
+  if (!length(x)) NA_character_ else Reduce(function(a, b) if (rel_after(b, a)) b else a, x)
+}
+earliest_rel <- function(x) {
+  x <- unique(na.omit(x))
+  if (!length(x)) NA_character_ else Reduce(function(a, b) if (rel_after(a, b)) b else a, x)
+}
+review_status <- function(d) {
+  if (any(!is.na(d$decision))) {
+    last <- latest_rel(d$decided_in)
+    newer <- is.na(d$decision) & vapply(d$first_seen, rel_after, logical(1), b = last)
+    if (any(newer)) return(sprintf("species added after the decision (%s): review", last))
+    return(sprintf("decided (%s)", last))
+  }
+  cur <- d$first_seen %in% db_version
+  if (all(cur)) return(sprintf("new in %s", db_version))
+  if (any(cur)) return(sprintf("species added in %s", db_version))
+  sprintf("unchanged since %s", earliest_rel(d$first_seen))
+}
 
 # Fingerprint of what a curation file shows (everything but the date), so
 # that an unchanged file is not rewritten. Stored in the hidden sheet "lists".
@@ -681,6 +703,14 @@ column_guide <- function(rep) {
   rows <- list(
     c("group", "whole group",
       "Number of the group (one shared sequence). The worst conflicts (highest conflict_rank) come first."),
+    c("review", "whole group", ln(
+      "Where the group stands (filled in by the script). Start here: filter on it.",
+      sprintf("new in %s                - the group is new in the curation file", db_version),
+      sprintf("species added in %s      - an undecided group gained species", db_version),
+      "species added after the decision (v...): review  - a decided group gained species that the",
+      "                                decision did not consider",
+      "decided (v...)                - decided in that release, nothing added since",
+      "unchanged since v...          - undecided, no change since that release")),
     c("decision", "per row", ln(
       "INPUT (yellow). Empty = no decision: the group is resolved by the expert file or the",
       "        automatic rule ('why' says which).",
@@ -788,7 +818,7 @@ write_curation_sheet <- function(rep, unused, path, kind = c("curation", "snapsh
   })
   freezePane(wb, "conflicts", firstActiveRow = 3, firstActiveCol = match("Species", names(rep)) + 1)
   addFilter(wb, "conflicts", rows = 2, cols = seq_along(rep))
-  widths <- c(group = 7, decision = 10, comment = 22, Species = 32, n_seq = 7, role = 34,
+  widths <- c(group = 7, review = 26, decision = 10, comment = 22, Species = 32, n_seq = 7, role = 34,
               result = 30, why = 50, expert_comparison = 45, conflict_rank = 11,
               seq_ids = 22, sequence = 30)
   widths[paste0("n_seq_", L)] <- 9
@@ -838,8 +868,10 @@ write_curation_sheet <- function(rep, unused, path, kind = c("curation", "snapsh
     "Sheet 'columns' explains every column and its values.",
     "",
     "WHAT TO DO",
-    "1. Go through the groups in sheet 'conflicts'. For each group read 'result' (the name that goes",
-    "   into the FASTA) and 'why' (how it was decided).",
+    "1. Start with column 'review' (filter on it): it says which groups are new, which gained species,",
+    "   and which decided groups gained species after the decision ('... : review'); those need a look",
+    "   even though they already have a decision. Then go through the groups in sheet 'conflicts'.",
+    "   For each group read 'result' (the name that goes into the FASTA) and 'why' (how it was decided).",
     "2. If you agree: leave 'decision' empty.",
     "3. If you disagree: write keep or drop in the yellow 'decision' column of the rows:",
     "     keep - this species is right. Only rows marked keep are used. One keep = that species;",
@@ -1257,7 +1289,7 @@ if (length(amb_seqs) > 0) {
 
   conflict_report <- map_dfr(grp_order, function(g) {
     d <- amb_split[[g]]; r <- res[[g]]
-    tibble(group = match(g, grp_order),
+    tibble(group = match(g, grp_order), review = review_status(d),
            decision = d$decision, comment = d$comment, decided_in = d$decided_in,
            Species = d$Species, n_seq = d$n_seq, n_seq_exp = d$n_seq_exp,
            first_seen = d$first_seen,

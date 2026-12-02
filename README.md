@@ -208,7 +208,18 @@ the same layout but is not read by the script; edits there are lost.
 changed) and `first_seen` (the release in which the row first appeared in
 the curation file). If a new release adds a species to a group that already
 has a decision, that row's `role` ends with `new since the decision (v15.2)`
-and `why` names it; mark it `keep` or `drop` to confirm the group. The
+and `why` names it; mark it `keep` or `drop` to confirm the group.
+
+The whole-group column **`review`** (next to `group`) sums this up for the
+curator of a new release; filter on it first:
+
+| `review` | Meaning |
+|---|---|
+| `new in v16.3` | The group is new in the curation file |
+| `species added in v16.3` | An undecided group gained species |
+| `species added after the decision (v15.2): review` | A decided group gained species the decision did not consider: look at it even though it has a decision |
+| `decided (v15.2)` | Decided in that release, nothing added since |
+| `unchanged since v15.2` | Undecided, no change since that release | The
 `correspondence_<release>.csv` written by the script is not an expert file
 for the next release: most of its names are automatic choices, and the
 decisions already carry over through the curation file.
@@ -217,7 +228,7 @@ decisions already carry over through the curation file.
 the **whole group** (same value on all its rows) and which ones the **single
 row** (one species):
 
-- Whole group: `group`, `result` (bold), `why`, `expert_comparison` (this sequence
+- Whole group: `group`, `review` (see above), `result` (bold), `why`, `expert_comparison` (this sequence
   now vs in the expert file, e.g. `same species and records as in v9`,
   `records changed: A 1->5`, `added since v9: …`, `v9 also had: …`,
   `v9 had only …`, `sequence not in v9`), `conflict_rank`, `sequence`.
