@@ -199,7 +199,19 @@ the same layout but is not read by the script; edits there are lost.
    new release) is kept in its `unused_input` sheet, and is used again if
    the match comes back.
 5. For a new Diat.barcode release, set `dbfile` to the new xlsx and run the
-   script; the same curation file then gets the new groups.
+   script with the **same curation file** (and the same `EXPERT_FILE`). The
+   decisions carry over wherever the same sequence + species still
+   conflict, and the new groups are added.
+
+**Tracing decisions across releases.** The script fills in two columns:
+`decided_in` (the release in which a row's decision was entered or last
+changed) and `first_seen` (the release in which the row first appeared in
+the curation file). If a new release adds a species to a group that already
+has a decision, that row's `role` ends with `new since the decision (v15.2)`
+and `why` names it; mark it `keep` or `drop` to confirm the group. The
+`correspondence_<release>.csv` written by the script is not an expert file
+for the next release: most of its names are automatic choices, and the
+decisions already carry over through the curation file.
 
 **Columns.** A banner row above the column names says which columns describe
 the **whole group** (same value on all its rows) and which ones the **single
@@ -209,9 +221,10 @@ row** (one species):
   now vs in the expert file, e.g. `same species and records as in v9`,
   `records changed: A 1->5`, `added since v9: …`, `v9 also had: …`,
   `v9 had only …`, `sequence not in v9`), `conflict_rank`, `sequence`.
-- Per row: `decision` and `comment` (yellow, your input), `Species`, `n_seq`
+- Per row: `decision` and `comment` (yellow, your input), `decided_in`,
+  `Species`, `n_seq`
   (its records with this sequence), `n_seq_v9` (the same in v9; 0 = not
-  there), `role` (what happened to this row, e.g. `chosen by experts (v9)`,
+  there), `first_seen`, `role` (what happened to this row, e.g. `chosen by experts (v9)`,
   `not chosen by experts (v9)`, `not in v9 (new; experts did not see it)`,
   `most records now (10); experts (v9) chose …`, `most records`, `yields to named congener`,
   `kept (curation file)`), lineage, `seq_ids`. The `columns` sheet of the

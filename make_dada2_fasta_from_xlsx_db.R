@@ -419,6 +419,15 @@ key_name <- function(x) str_squish(gsub("_", " ", tolower(x)))
 
 fmt_list <- function(x) paste(x, collapse = ", ")
 
+# TRUE if release a ("v16.3") is later than release b ("v15.2")
+rel_after <- function(a, b) {
+  if (is.na(a) || is.na(b)) return(FALSE)
+  pa <- numeric_version(sub("^v", "", a), strict = FALSE)
+  pb <- numeric_version(sub("^v", "", b), strict = FALSE)
+  if (is.na(pa) || is.na(pb)) return(!identical(a, b))
+  pa > pb
+}
+
 # Resolve one shared sequence. `d` has one row per species with columns
 # Species, n_seq, complete, Genus, the RANKS, decision (your input),
 # exp_choice (expert choice, NA if none). Returns the lineage, whether the
@@ -482,6 +491,14 @@ resolve_group <- function(d) {
     } else {
       r <- auto(cand, sprintf("Curation file: dropped %s; then automatic: ", fmt_list(d$Species[!cand])))
     }
+    # rows that appeared after the decision was made (e.g. a new release)
+    rels <- unique(na.omit(d$decided_in))
+    last <- if (length(rels)) Reduce(function(a, b) if (rel_after(b, a)) b else a, rels) else NA
+    newer <- is.na(dec) & vapply(d$first_seen, rel_after, logical(1), b = last)
+    if (any(newer)) {
+      role[newer] <- sprintf("%s; new since the decision (%s)", role[newer], last)
+      r$why <- sprintf("%s; added since the decision (%s): %s", r$why, last, fmt_list(d$Species[newer]))
+    }
     source <- "curation file"
   } else if (any(!is.na(d$exp_choice))) {
     # b. expert choice of an earlier release
@@ -543,6 +560,11 @@ read_expert <- function(path) {
     note("EXPERT_FILE '", path, "' not found; no expert choices used.")
     return(empty)
   }
+  if (grepl("ref_id", readLines(path, n = 1))) {
+    stop(path, " is a correspondence file written by this script, not an expert file.",
+         " Decisions carry over to the next release through CURATION_FILE; keep EXPERT_FILE",
+         " pointing at the published expert file (e.g. v9_correspondence.csv), or set it to NULL.")
+  }
   x <- read.csv(path, colClasses = "character", check.names = FALSE)
   sp_col <- grep("^species_v[0-9.]+$", names(x), value = TRUE)[1]
   if (!all(c("sequence", "species_compromise") %in% names(x)) || is.na(sp_col)) {
@@ -590,7 +612,8 @@ compare_expert <- function(now_n, old_n) {
 # Read the user's curation sheet. Returns one row per (sequence, species).
 read_curation <- function(path) {
   empty <- tibble(seq_trim = character(), Species = character(),
-                  decision = character(), comment = character())
+                  decision = character(), comment = character(), decided_in = character(),
+                  first_seen = character(), decision_as_written = character())
   if (is.null(path) || !file.exists(path)) return(empty)
   # column names are on row 2 below the banner (row 1 in older files)
   first <- read_excel(path, sheet = "conflicts", col_names = FALSE, n_max = 1,
@@ -607,7 +630,9 @@ read_curation <- function(path) {
   if ("group_mode" %in% names(x) && any(!is.na(x$group_mode))) {
     note("Curation sheet: the column 'group_mode' is no longer used and was ignored.")
   }
-  for (cl in c("decision", "comment")) if (!cl %in% names(x)) x[[cl]] <- NA_character_
+  for (cl in c("decision", "comment", "decided_in", "first_seen", "decision_as_written")) {
+    if (!cl %in% names(x)) x[[cl]] <- NA_character_
+  }
   # Sheets made by an earlier version of this script pre-filled the expert
   # choices as "keep" (input_from = "expert"). Those are not your input.
   if ("input_from" %in% names(x)) {
@@ -622,7 +647,8 @@ read_curation <- function(path) {
     transmute(seq_trim = toupper(gsub("[^A-Za-z]", "", sequence)),
               Species  = clean_name(Species),
               decision = na_if(tolower(str_squish(decision)), ""),
-              comment) %>%
+              comment, decided_in, first_seen,
+              decision_as_written = na_if(tolower(str_squish(decision_as_written)), "")) %>%
     filter(!is.na(seq_trim), seq_trim != "") %>%
     distinct(seq_trim, Species, .keep_all = TRUE)
   bad <- !is.na(x$decision) & !x$decision %in% c("keep", "drop")
@@ -656,20 +682,28 @@ column_guide <- function(rep) {
     c("group", "whole group",
       "Number of the group (one shared sequence). The worst conflicts (highest conflict_rank) come first."),
     c("decision", "per row", ln(
-      "INPUT (yellow). Empty = no input.",
+      "INPUT (yellow). Empty = no decision: the group is resolved by the expert file or the",
+      "        automatic rule ('why' says which).",
       "keep  - this species is right. Only rows marked keep are used: one keep = that species,",
       "        several = the lowest rank they share.",
       "drop  - this record is wrong for this sequence (e.g. misidentified). The other rows are",
       "        resolved automatically. Dropping every row leaves the sequence out of the FASTA.")),
     c("comment", "per row", "INPUT (yellow). Free text, kept from run to run."),
+    c("decided_in", "per row", ln(
+      "Release in which this row's decision was entered or last changed (filled in by the script).",
+      "Decisions carry over to later releases; this shows where they come from.")),
     c("Species", "per row", "Species name as in the Diat.barcode xlsx (input is matched by sequence + Species)."),
     c("n_seq", "per row", "Number of records of this species with this sequence."),
     if (has_expert) c(paste0("n_seq_", L), "per row", ln(
       sprintf("Number of records of this species with this sequence in %s.", L),
       sprintf("0 = species not there; empty = sequence not in %s.", L))),
+    c("first_seen", "per row", ln(
+      "Release in which this row first appeared in the curation file (filled in by the script).",
+      "A row that appeared after the decision of its group is marked in 'role' and 'why'.")),
     c("role", "per row", ln(
       "What happened to this row.",
       "Curation file:  kept (curation file) | dropped (curation file) | not kept (curation file)",
+      "                + '; new since the decision (v...)' for a row that appeared after the decision",
       if (has_expert) c(
         sprintf("Expert file:    chosen by experts (%s) | not chosen by experts (%s) |", L, L),
         sprintf("                not in %s (new; experts did not see it)", L),
@@ -758,8 +792,13 @@ write_curation_sheet <- function(rep, unused, path, kind = c("curation", "snapsh
               result = 30, why = 50, expert_comparison = 45, conflict_rank = 11,
               seq_ids = 22, sequence = 30)
   widths[paste0("n_seq_", L)] <- 9
+  widths[c("decided_in", "first_seen")] <- 10
   setColWidths(wb, "conflicts", cols = seq_along(rep),
                widths = ifelse(names(rep) %in% names(widths), widths[names(rep)], 16))
+  # decision_as_written: the decision as this script last wrote it, to see
+  # when it is changed (hidden, not for editing)
+  setColWidths(wb, "conflicts", cols = match("decision_as_written", names(rep)), widths = 8,
+               hidden = TRUE)
   # Lock everything but decision/comment (no password: Review > Unprotect
   # sheet lifts it). Filtering and column widths stay allowed.
   protectWorksheet(wb, "conflicts", lockAutoFilter = FALSE, lockFormattingColumns = FALSE,
@@ -817,7 +856,9 @@ write_curation_sheet <- function(rep, unused, path, kind = c("curation", "snapsh
     "filtered (not sorted, because the sheet is locked).",
     "",
     "HOW A GROUP IS DECIDED (first rule that applies)",
-    "  1. The curation file: 'decision'.",
+    "  1. The curation file: 'decision'. Decisions carry over to later releases ('decided_in' shows",
+    "     where they come from). If a new release adds a species to a decided group, its row says",
+    "     'new since the decision'; mark it keep or drop to confirm the group.",
     if (has_expert) c(
       sprintf("  2. The expert choice of %s (EXPERT_FILE), if %s already had this sequence in several", L, L),
       "     species and the chosen name is still one of them. Exception: if the records changed since",
@@ -1139,8 +1180,16 @@ seq_species <- seqs_ok %>%
 ## Your input from the curation sheet ####
 curation <- read_curation(CURATION_FILE)
 seq_species <- seq_species %>%
-  left_join(curation %>% select(seq_trim, Species, decision, comment),
-            by = c("seq_trim", "Species"))
+  left_join(curation %>% select(seq_trim, Species, decision, comment, decided_in,
+                                first_seen, decision_as_written),
+            by = c("seq_trim", "Species")) %>%
+  # decided_in: release in which the decision was entered or last changed;
+  # first_seen: release in which the row first appeared in the curation file
+  mutate(decided_in = case_when(is.na(decision) ~ NA_character_,
+                                is.na(decision_as_written) | decision != decision_as_written ~ db_version,
+                                TRUE ~ coalesce(decided_in, db_version)),
+         first_seen = coalesce(first_seen, db_version),
+         decision_as_written = decision)
 if (nrow(curation) > 0) {
   message("Curation sheet: ", CURATION_FILE, " (", sum(!is.na(curation$decision)), " decisions)")
 }
@@ -1209,13 +1258,15 @@ if (length(amb_seqs) > 0) {
   conflict_report <- map_dfr(grp_order, function(g) {
     d <- amb_split[[g]]; r <- res[[g]]
     tibble(group = match(g, grp_order),
-           decision = d$decision, comment = d$comment,
+           decision = d$decision, comment = d$comment, decided_in = d$decided_in,
            Species = d$Species, n_seq = d$n_seq, n_seq_exp = d$n_seq_exp,
+           first_seen = d$first_seen,
            role = r$role, result = r$result, why = r$why,
            expert_comparison = d$expert_comparison,
            conflict_rank = lca_rank[[g]]) %>%
       bind_cols(d[, rev(RANKS[-length(RANKS)])]) %>%
-      mutate(seq_ids = d$seq_ids, sequence = d$seq_trim) %>%
+      mutate(seq_ids = d$seq_ids, sequence = d$seq_trim,
+             decision_as_written = d$decision_as_written) %>%
       arrange(desc(n_seq))
   })
   if (nrow(expert) == 0) {
@@ -1227,7 +1278,7 @@ if (length(amb_seqs) > 0) {
   unused_input <- curation %>%
     filter(!is.na(decision) | !is.na(comment)) %>%
     anti_join(amb, by = c("seq_trim", "Species")) %>%
-    select(sequence = seq_trim, Species, decision, comment)
+    select(sequence = seq_trim, Species, decision, comment, decided_in, first_seen, decision_as_written)
   if (nrow(unused_input) > 0) {
     note(nrow(unused_input), " row(s) of curation input match no current conflict",
          " (kept in sheet 'unused_input' of the curation file).")
