@@ -156,7 +156,7 @@ reproduces 2,334 of the 2,426 official headers, against 2,280 for `"lca"`
    If not provided by user, the script creates this file. Sheets `START_HERE` and `columns` provide more info.
 2. Resolve the taxonomic `conflicts` sheet: 
    - For each group, read the columns `result` (the name that goes into the FASTA),
-     `why` (how it was decided). You can filter them by `review` status.
+     `why` (how it was decided). You can filter them by `review` status column.
    - If you agree with `result`, do nothing.
    - If you disagree, go to the **yellow `decision` column** and add label(s) for specific rows:
      - `keep`: script will select this species for fasta header
