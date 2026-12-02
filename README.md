@@ -93,7 +93,6 @@ different releases do not overwrite each other.
 | `<db>_tax_assign_dada2.fa` | Reference for `assignTaxonomy()` (the only FASTA output) |
 | `README_run_summary_<release>.txt` | Counts, `taxLevels`, settings, and every fix or warning from the run |
 | `report_sequence_species_conflicts_<release>.xlsx` | Snapshot of the conflicts of this release, same layout as the curation file. For reading or sending to others; the script does not read it |
-| `correspondence_<release>.csv` | One row per record: Sequence ID, reference ID, original name, assigned name and rank, how it was resolved, lineage, sequence (like `v9_correspondence.csv`); `;` as separator |
 | `report_issues_<release>.xlsx` | All other reports, one sheet each, with an `overview` sheet (rows per report, what it shows): removed records and why, species and genera lost in the filters, taxonomy linking problems, genus/name mismatches, near-duplicate names, duplicated Sequence IDs, taxa with several parents, fragment boundaries |
 
 Next to the script, the script also keeps your curation file
@@ -203,12 +202,16 @@ the same layout but is not read by the script; edits there are lost.
    decisions carry over wherever the same sequence + species still
    conflict, and the new groups are added.
 
-**Tracing decisions across releases.** The script fills in two columns:
+**Tracing decisions across releases.** The script fills in three columns:
 `decided_in` (the release in which a row's decision was entered or last
-changed) and `first_seen` (the release in which the row first appeared in
-the curation file). If a new release adds a species to a group that already
-has a decision, that row's `role` ends with `new since the decision (v15.2)`
-and `why` names it; mark it `keep` or `drop` to confirm the group.
+changed), `first_seen` (the release in which the row first appeared in the
+curation file) and `n_seq_at_decision` (in a decided group, each row's
+record count when a decision or comment of the group was last changed).
+If a decided group gains species or its record counts change, the affected
+rows say so in `role` (`new since the decision (v15.2)`, `records changed
+since the decision (1 -> 2)`) and `why` lists them. To confirm the group as
+it is now, change a decision or write a comment in it (e.g. `checked
+v16.3`); the current counts then become the new reference.
 
 The whole-group column **`review`** (next to `group`) sums this up for the
 curator of a new release; filter on it first:
@@ -218,11 +221,9 @@ curator of a new release; filter on it first:
 | `new in v16.3` | The group is new in the curation file |
 | `species added in v16.3` | An undecided group gained species |
 | `species added after the decision (v15.2): review` | A decided group gained species the decision did not consider: look at it even though it has a decision |
-| `decided (v15.2)` | Decided in that release, nothing added since |
-| `unchanged since v15.2` | Undecided, no change since that release | The
-`correspondence_<release>.csv` written by the script is not an expert file
-for the next release: most of its names are automatic choices, and the
-decisions already carry over through the curation file.
+| `records changed after the decision (v15.2): review` | In a decided group, record counts changed (see `n_seq_at_decision`) |
+| `decided (v15.2)` | Decided in that release, nothing changed since |
+| `unchanged since v15.2` | Undecided, no change since that release |
 
 **Columns.** A banner row above the column names says which columns describe
 the **whole group** (same value on all its rows) and which ones the **single
@@ -235,7 +236,7 @@ row** (one species):
 - Per row: `decision` and `comment` (yellow, your input), `decided_in`,
   `Species`, `n_seq`
   (its records with this sequence), `n_seq_v9` (the same in v9; 0 = not
-  there), `first_seen`, `role` (what happened to this row, e.g. `chosen by experts (v9)`,
+  there), `first_seen`, `n_seq_at_decision`, `role` (what happened to this row, e.g. `chosen by experts (v9)`,
   `not chosen by experts (v9)`, `not in v9 (new; experts did not see it)`,
   `most records now (10); experts (v9) chose …`, `most records`, `yields to named congener`,
   `kept (curation file)`), lineage, `seq_ids`. The `columns` sheet of the
